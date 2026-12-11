@@ -335,6 +335,8 @@ def main():
         log("No hay ninguna clave de IA (GEMINI_API_KEY, GROQ_API_KEY o CEREBRAS_API_KEY)")
         sys.exit(1)
     log("IA disponibles:", ", ".join(p + " " + m for p, m in CADENA))
+    # Solo la longitud (nunca la clave): la del servidor tiene 64 caracteres hexadecimales
+    log("Clave del servidor: {} caracteres{}".format(len(API_CLAVE), "" if re.fullmatch(r"[0-9a-f]{64}", API_CLAVE) else " (NO es una clave válida: revisa el secreto API_CLAVE)"))
     fin = time.time() + MINUTOS * 60
     hechas = 0
     while time.time() < fin and disponibles():
