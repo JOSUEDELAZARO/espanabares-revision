@@ -1,0 +1,33 @@
+name: Revisión de fichas
+
+# Cada media hora, una vuelta de 25 minutos: los agentes trabajan casi sin parar.
+# «Run workflow» en la pestaña Actions la lanza a mano.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+# Nunca dos vueltas a la vez
+concurrency:
+  group: revision
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Agentes de revisión
+        run: python3 agente.py
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          API_CLAVE: ${{ secrets.API_CLAVE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          MINUTOS: "25"
+          LOTE: "5"
