@@ -251,7 +251,7 @@ def carta_con_ia(datos, tipo):
                 log("   cupo agotado: gemini", mod)
                 continue
             if cod != 200:
-                CUENTA["ia_error"] += 1
+                CUENTA["ia_error_" + str(cod)] += 1
                 continue
             time.sleep(4)
             try:
@@ -525,7 +525,8 @@ def main():
             pass
         for i in fut.values():
             if i not in hechas:
-                items.append({"id": i, "estado": "caida"})
+                # En «busca» no dio tiempo a buscar (Groq es lento): se devuelve para otra pasada. En «web», la web no contesta.
+                items.append({"id": i, "estado": "libera" if MODO == "busca" else "caida"})
         ex.shutdown(wait=False, cancel_futures=True)
         cod, r = api({"accion": "resultados", "items": items})
         if cod != 200:
