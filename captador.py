@@ -474,14 +474,15 @@ def procesar(f, fin):
         if MODO == "web":
             r = leer_local(f, f["web"])
         else:
-            buscable = bool(f.get("telefonos")) and f["n"] < int(os.environ.get("BUSQUEDAS", "40"))
+            buscable = f["buscar"]
             if not palabras(f):
                 return {"id": f["id"], "estado": "nada"}
             web, portada = buscar_web(f, fin, buscable)
             if web is None:
-                return {"id": f["id"], "estado": "libera"}
+                return {"id": f["id"], "estado": "dominio"}  # buscadores cortados: espera turno
             if not web:
-                return {"id": f["id"], "estado": "nada"}
+                # Sin teléfono no se puede comprobar lo que salga de un buscador: no espera turno.
+                return {"id": f["id"], "estado": "nada" if buscable or not f.get("telefonos") else "dominio"}
             r = leer_local(f, web, portada)
             if r is None:
                 r = {}
@@ -501,20 +502,23 @@ def main():
         sys.exit(1)
     log("Modo:", MODO, "· lectura de cartas en foto:", "sí" if GEMINI else "no", "· búsqueda de Groq:", "sí" if GROQ else "no", "· PDF:", "sí" if pypdf else "no")
     fin = time.time() + MINUTOS * 60
-    total, puso, n = 0, collections.Counter(), 0
+    total, puso = 0, collections.Counter()
+    buscar = MODO == "busca"  # el primer lote de cada pasada va al buscador; los demás solo prueban el dominio
     while time.time() < fin - 60:
-        cod, r = api({"accion": "lote", "n": LOTE})
+        cod, r = api({"accion": "lote", "n": int(os.environ.get("BUSQUEDAS", "40")) if buscar else LOTE, "buscar": int(buscar)})
         if cod != 200:
             log("El servidor no da lote:", cod, str(r.get("error", ""))[:80])
             break
         fichas = r.get("fichas") or []
+        if not fichas and buscar:
+            buscar = False
+            continue
         if not fichas:
             log("No quedan fichas en este modo.")
             break
         ex = cf.ThreadPoolExecutor(HILOS)
-        for i, f in enumerate(fichas):
-            f["n"] = n + i
-        n += len(fichas)
+        for f in fichas:
+            f["buscar"] = buscar
         fut = {ex.submit(procesar, f, fin): f["id"] for f in fichas}
         items, hechas = [], set()
         try:
@@ -526,7 +530,7 @@ def main():
         for i in fut.values():
             if i not in hechas:
                 # En «busca» no dio tiempo a buscar (Groq es lento): se devuelve para otra pasada. En «web», la web no contesta.
-                items.append({"id": i, "estado": "libera" if MODO == "busca" else "caida"})
+                items.append({"id": i, "estado": "dominio" if buscar else "libera" if MODO == "busca" else "caida"})
         ex.shutdown(wait=False, cancel_futures=True)
         cod, r = api({"accion": "resultados", "items": items})
         if cod != 200:
@@ -537,6 +541,7 @@ def main():
         puso.update(r.get("puso") or {})
         e = collections.Counter(x["estado"] for x in items)
         log("Lote de {}: {} · rellenado {}".format(len(items), dict(e), r.get("puso")))
+        buscar = False
     log("TOTAL fichas miradas:", total, "· rellenado:", dict(puso), "·", dict(CUENTA))
     sys.stdout.flush()
     os._exit(0)  # no esperar a hilos colgados en una web que no contesta
