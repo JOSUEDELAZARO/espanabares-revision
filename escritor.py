@@ -64,6 +64,20 @@ LOCALES
 
 Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…","en":"…","de":"…"}}]}}"""
 
+CORRECTOR = """Eres corrector de textos de un directorio de hostelería de España. Te paso {n} descripciones en castellano («es»), inglés («en») y alemán («de»). Devuélvelas corregidas, listas para publicar.
+
+- Corrige TODAS las faltas: ortografía, tildes, concordancia («la discotecas»), palabras que no existen («influyencias»), palabras catalanas, gallegas, portuguesas o italianas sueltas dentro del castellano (salvo nombres propios y de platos: «manteiga» es mantequilla, «untáveis» es untables) y artículos mal puestos («la Carrer de Dalt» es «el Carrer de Dalt»).
+- Corrige lo que no tiene sentido (un plato salado entre los postres, frases cortadas) quitándolo si no se puede arreglar.
+- Cambia las muletillas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se basa en», «destacando por», «combina tradición y modernidad») por frases directas y variadas, y quita las frases que no dicen nada («el ambiente es informal y centrado en la comida»).
+- La PRIMERA FRASE se queda diciendo qué es, cómo se llama y en qué población está, en 150 caracteres como mucho.
+- NO añadas ningún dato, plato, cifra ni adjetivo que no esté. No acortes lo que está bien. Conserva los dos párrafos (\\n\\n).
+- «en» y «de» dicen lo mismo que el «es» ya corregido, en inglés y alemán naturales y sin errores de traducción.
+
+TEXTOS
+{textos}
+
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"es":"…","en":"…","de":"…"}}]}}"""
+
 
 def api(datos):
     cod, txt = agente.http(c.URL, datos, {"X-Revision-Clave": c.CLAVE}, timeout=150)
@@ -214,12 +228,24 @@ def main():
                 for x in r[1]:
                     if isinstance(x, dict) and str(x.get("id", "")).isdigit():
                         res[int(x["id"])] = x
+                # Segunda lectura: un corrector repasa faltas, palabras inventadas y muletillas antes de entregar (12/12/2026)
+                van = [{"id": i, "es": x.get("es", ""), "en": x.get("en", ""), "de": x.get("de", "")} for i, x in res.items() if len(str(x.get("es", ""))) > 200]
+                r2 = preguntar(CORRECTOR.format(n=len(van), textos=json.dumps(van, ensure_ascii=False))) if van else None
+                bien = {int(x["id"]): x for x in (r2[1] if r2 else []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
+                for v in van:
+                    b = bien.get(v["id"])
+                    if b and len(str(b.get("es", ""))) >= 0.6 * len(str(v["es"])):
+                        res[v["id"]].update({k: str(b.get(k) or v[k]) for k in ("es", "en", "de")})
+                        CUENTA["corregidas"] += 1
+                    else:
+                        del res[v["id"]]   # sin repasar no se publica
+                        CUENTA["sin corregir"] += 1
             for f in g:
                 x = res.get(f["id"])
                 if not r:
                     items.append({"id": f["id"], "estado": "libera"})
                 elif not x:
-                    items.append({"id": f["id"], "estado": "rechazado", "motivo": "sin respuesta", "ia": r[0]})
+                    items.append({"id": f["id"], "estado": "libera"})
                 elif str(x.get("suya", "si")).lower().startswith("no"):
                     # Solo se da por ajena si además ni su teléfono ni su nombre están en lo leído
                     t = re.sub(r"\D", "", f["txt"])
