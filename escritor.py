@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""
+Escritor de españabares.es (se ejecuta en GitHub Actions). Escribe el texto de cada ficha con palabras propias.
+
+Pide al servidor fichas que tienen web, lee esa web (portada y hasta tres páginas: carta, historia, el local) y una IA redacta la
+descripción en castellano, inglés y alemán. No usa buscadores. Antes de entregarla se comprueba aquí que no copie frases de la web
+y que no salga ninguna cifra que no esté en lo leído; el servidor hace después sus propias comprobaciones y decide si entra.
+
+Secretos: API_URL, API_CLAVE, CAPTA_GEMINI_API_KEY y, opcionales, CAPTA_GROQ_API_KEY y GROQ_API_KEY.
+En los registros de GitHub (públicos) solo salen números.
+"""
+import collections
+import concurrent.futures as cf
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.parse
+
+import agente
+import captador as c
+
+MINUTOS = float(os.environ.get("MINUTOS", "25"))
+LOTE = int(os.environ.get("LOTE", "12"))
+POR_PREGUNTA = 3
+GROQ2 = os.environ.get("GROQ_API_KEY", "").strip()
+CADENA = []
+if c.GEMINI:
+    CADENA += [("gemini", m, c.GEMINI) for m in ("gemini-3.5-flash", "gemini-3.5-flash-lite")]
+for k in (c.GROQ, GROQ2):
+    if k:
+        CADENA += [("groq", m, k) for m in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b")]
+FUERA = set()
+CUENTA = collections.Counter()
+INTERIOR = re.compile(r"(nosotros|quienes|qui[eé]n|historia|sobre|about|local|restaurante|cocina|carta|men[uú]|especialidad|filosof|conocenos|con[oó]cenos|el-bar|espacio)", re.I)
+NO_INTERIOR = re.compile(r"(cookie|privac|legal|aviso|reserv|contact|blog|noticia|tienda|shop|cart|login|cuenta|empleo|trabaja|politica|terminos|condiciones|\.(jpe?g|png|webp|pdf|zip)$)", re.I)
+ARRANQUES = ["por lo que se come allí (un plato o producto concreto)", "por la calle, el barrio o el entorno donde está", "por el tipo de cocina y cómo la trabajan",
+             "por cómo es el local por dentro o su terraza", "por para qué momento del día sirve", "por su origen o quién lo lleva, si la web lo cuenta",
+             "por el nombre del local y lo que lo distingue", "por la población y qué aporta el local allí"]
+ENCARGO = """Eres redactor de españabares.es, un directorio de hostelería de España. Escribe la descripción de {n} locales, cada una a partir SOLO de sus datos y de lo que dice su propia web.
+
+REGLAS
+- Con tus palabras: no copies frases de la web ni las retoques. Quien escribe es un directorio que habla del local en tercera persona: prohibido «nosotros», «nuestro», «ofrecemos», «contamos con», «te esperamos», «descubre», «ven a».
+- NO INVENTES nada. Si un dato no está en los datos ni en la web, no se pone.
+- Di lo concreto de ESE local: platos con su nombre, productos, forma de cocinar, cómo es el sitio, origen, barrio, para qué sirve. Un texto que valdría para otro local no vale.
+- Prohibidas las frases hechas y la publicidad («lugar ideal», «experiencia única», «delicioso», «inigualable», «para todos los gustos»), las opiniones de clientes, puntuaciones y premios que no diga su web.
+- No pongas teléfonos, correos, direcciones web, precios, horarios, ofertas, fechas ni vacantes: ya salen en la ficha o caducan.
+- Nada de muertes, herencias, traspasos, pleitos ni vida privada.
+- No llames «bar» a lo que no lo es: usa su tipo. Castellano de España, con todas las tildes.
+- «es»: entre 350 y 800 caracteres, en uno o dos párrafos (sepáralos con \\n\\n). «en» y «de»: la misma información en inglés y en alemán naturales; los nombres de los platos españoles se dejan y, si hace falta, se explican.
+- Empieza cada texto como se indica en «arranque», y no empieces dos igual.
+- «suya»: "si" si la web es de ese local (o de su grupo y habla de él) y es de hostelería; "no" si es de OTRO negocio, está en venta o no tiene que ver. Con "no", deja los textos vacíos.
+- «hay»: "si" si la web da información concreta suficiente; "no" si apenas dice nada. Con "no", deja los textos vacíos.
+
+LOCALES
+{locales}
+
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…","en":"…","de":"…"}}]}}"""
+
+
+def api(datos):
+    cod, txt = agente.http(c.URL, datos, {"X-Revision-Clave": c.CLAVE}, timeout=150)
+    try:
+        return cod, json.loads(txt)
+    except Exception:
+        return cod, {"error": txt[:120]}
+
+
+def limpio(h):
+    h = re.sub(r"(?is)<(nav|footer|header|form|aside)\b[^>]*>.*?</\1>", " ", h)
+    return c.llano_html(h)
+
+
+def leer(f):
+    """(estado, texto de su web)."""
+    web = f["web"] if re.match(r"https?://", f["web"], re.I) else "https://" + f["web"]
+    if re.search(r"(facebook|instagram|tripadvisor|thefork|linktr|google)\.", web, re.I):
+        return "sin_web", ""
+    fin, tipo, b = c.bajar(web)
+    if not fin or "html" not in tipo or len(b) < 300:
+        return "sin_web", ""
+    base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(fin))
+    rp = c.robots(base)
+    if not rp.can_fetch(c.UA, fin):
+        return "sin_web", ""
+    h = c.texto_de_bytes(b, tipo)
+    m = re.search(r"(?is)<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']{30,400})", h)
+    partes = [(m.group(1) + " " if m else "") + limpio(h)[:2600]]
+    mio, vistos = c.host(fin), {fin.rstrip("/")}
+    for u, t in c.enlaces(h, fin):
+        u = u.split("#")[0]
+        if len(partes) >= 4:
+            break
+        ruta = urllib.parse.unquote(urllib.parse.urlparse(u).path)
+        if c.host(u) != mio or u.rstrip("/") in vistos or NO_INTERIOR.search(ruta + " " + t) or not INTERIOR.search(ruta + " " + t) or not rp.can_fetch(c.UA, u):
+            continue
+        vistos.add(u.rstrip("/"))
+        fu, tt, bb = c.bajar(u)
+        if fu and "html" in tt:
+            x = limpio(c.texto_de_bytes(bb, tt))
+            if len(x) > 200:
+                partes.append(x[:1800])
+    texto = "\n".join(partes)
+    return ("ok", texto[:6500]) if len(texto) >= 350 else ("sin_web", "")
+
+
+def llano(t):
+    t = unicodedata.normalize("NFD", t.lower())
+    return re.sub(r"[^a-z0-9]+", " ", "".join(x for x in t if unicodedata.category(x) != "Mn")).strip()
+
+
+def copia(texto, fuente):
+    """Parte del texto que son series de 7 palabras que ya están en la web."""
+    p, src = llano(texto).split(), " " + llano(fuente) + " "
+    if len(p) < 12:
+        return 0.0
+    g = [" ".join(p[i:i + 7]) for i in range(len(p) - 6)]
+    return sum(1 for x in g if " " + x + " " in src) / len(g)
+
+
+def cifras_ajenas(texto, f, fuente):
+    s = set(re.findall(r"\d+", fuente + " " + json.dumps(f, ensure_ascii=False)))
+    return [x for x in re.findall(r"\d+", texto) if x not in s]
+
+
+def preguntar(prompt):
+    """(ia, json) o None si ya no queda ninguna."""
+    for prov, modelo, clave in CADENA:
+        k = (prov, modelo, clave)
+        if k in FUERA:
+            continue
+        for intento in range(3):
+            if prov == "gemini":
+                cod, txt = agente.http("https://generativelanguage.googleapis.com/v1beta/models/" + modelo + ":generateContent",
+                                       {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                                        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 24000, "responseMimeType": "application/json"}},
+                                       {"x-goog-api-key": clave}, timeout=180)
+            else:
+                cod, txt = agente.http("https://api.groq.com/openai/v1/chat/completions",
+                                       {"model": modelo, "temperature": 0.6, "max_tokens": 7000, "messages": [{"role": "user", "content": prompt}]},
+                                       {"Authorization": "Bearer " + clave}, timeout=180)
+            if cod == 200:
+                try:
+                    j = json.loads(txt)
+                    t = ("".join(p.get("text", "") for p in j["candidates"][0]["content"]["parts"]) if prov == "gemini" else j["choices"][0]["message"]["content"]) or ""
+                except Exception:
+                    t = ""
+                r = agente.json_de(re.sub(r"(?s)<think>.*?</think>", "", t))
+                if r and isinstance(r.get("fichas"), list):
+                    CUENTA["preguntas " + modelo] += 1
+                    time.sleep(5)
+                    return modelo, r["fichas"]
+                break
+            if cod == 429 and not re.search(r"per ?day|\bTPD\b|\bRPD\b", txt, re.I) and intento < 2:
+                time.sleep(35)
+                continue
+            if cod == 503 and intento < 2:
+                time.sleep(15)
+                continue
+            if cod in (401, 403, 404, 413, 429):
+                FUERA.add(k)
+                c.log("   fuera por hoy:", prov, modelo, "HTTP", cod)
+            break
+    return None
+
+
+def main():
+    if not c.URL or not c.CLAVE or not CADENA:
+        c.log("Faltan secretos")
+        sys.exit(1)
+    fin = time.time() + MINUTOS * 60
+    total = collections.Counter()
+    while time.time() < fin - 150 and any(k not in FUERA for k in CADENA):
+        cod, r = api({"accion": "textos_lote", "n": LOTE})
+        fichas = r.get("fichas") or []
+        if cod != 200 or not fichas:
+            c.log("Sin lote:", cod, str(r.get("error", ""))[:80])
+            break
+        ex = cf.ThreadPoolExecutor(12)
+        fut = {ex.submit(leer, f): f for f in fichas}
+        items, listas = [], []
+        try:
+            for x in cf.as_completed(fut, timeout=100):
+                f = fut[x]
+                f["visto"] = 1
+                try:
+                    est, txt = x.result()
+                except Exception:
+                    est, txt = "sin_web", ""
+                if est == "ok":
+                    f["txt"] = txt
+                    listas.append(f)
+                else:
+                    items.append({"id": f["id"], "estado": "sin_web"})
+        except cf.TimeoutError:
+            pass
+        ex.shutdown(wait=False, cancel_futures=True)
+        items += [{"id": f["id"], "estado": "sin_web", "motivo": "no contesta"} for f in fichas if not f.get("visto")]
+        for i in range(0, len(listas), POR_PREGUNTA):
+            g = listas[i:i + POR_PREGUNTA]
+            loc = "\n\n".join("── id {} ──\nDatos: {}\nArranque: {}\nSu web dice:\n{}".format(
+                f["id"], json.dumps({k: v for k, v in f.items() if k in ("nombre", "tipo", "cocina", "direccion", "zona", "ciudad", "provincia", "servicios") and v}, ensure_ascii=False),
+                ARRANQUES[f["id"] % len(ARRANQUES)], f["txt"]) for f in g)
+            r = preguntar(ENCARGO.format(n=len(g), locales=loc)) if time.time() < fin + 60 else None
+            res = {}
+            if r:
+                for x in r[1]:
+                    if isinstance(x, dict) and str(x.get("id", "")).isdigit():
+                        res[int(x["id"])] = x
+            for f in g:
+                x = res.get(f["id"])
+                if not r:
+                    items.append({"id": f["id"], "estado": "libera"})
+                elif not x:
+                    items.append({"id": f["id"], "estado": "rechazado", "motivo": "sin respuesta", "ia": r[0]})
+                elif str(x.get("suya", "si")).lower().startswith("no"):
+                    # Solo se da por ajena si además ni su teléfono ni su nombre están en lo leído
+                    t = re.sub(r"\D", "", f["txt"])
+                    suyo = any(re.sub(r"\D", "", n)[-9:] in t for n in f["telefonos"] if len(re.sub(r"\D", "", n)) >= 9) or llano(f["nombre"]) in llano(f["txt"])
+                    items.append({"id": f["id"], "estado": "rechazado" if suyo else "ajena", "motivo": "la web parece de otro negocio", "ia": r[0]})
+                elif str(x.get("hay", "si")).lower().startswith("no"):
+                    items.append({"id": f["id"], "estado": "sin_web", "motivo": "su web no cuenta nada", "ia": r[0]})
+                else:
+                    es = str(x.get("es", ""))
+                    cp, aj = copia(es, f["txt"]), cifras_ajenas(es, f, f["txt"])
+                    if cp > 0.15 or aj:
+                        items.append({"id": f["id"], "estado": "rechazado", "motivo": "copia de su web" if cp > 0.15 else "cifra que no está en la web", "ia": r[0]})
+                    else:
+                        items.append({"id": f["id"], "estado": "hecho", "es": es, "en": str(x.get("en", "")), "de": str(x.get("de", "")), "ia": r[0]})
+        cod, r = api({"accion": "textos", "items": items})
+        e = collections.Counter((r.get("estados") or {}).values()) if cod == 200 else {"sin entregar": len(items)}
+        total.update(e)
+        mot = collections.Counter(re.sub(r"«.*?»", "", m) for m in (r.get("motivos") or {}).values()) if isinstance(r.get("motivos"), dict) else {}
+        c.log("Lote de {}: {} {}".format(len(fichas), dict(e), dict(mot) or ""))
+        if cod != 200:
+            c.log("   HTTP", cod, str(r.get("error", ""))[:80])
+            time.sleep(20)
+    c.log("TOTAL:", dict(total), "·", dict(CUENTA))
+    sys.stdout.flush()
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

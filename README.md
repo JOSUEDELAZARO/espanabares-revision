@@ -13,3 +13,7 @@ Las claves van en *Settings → Secrets and variables → Actions*: `API_URL`, `
 
 `captador.py` completa las fichas con lo que dice la web de cada local (precio calculado desde su carta, teléfono, redes, punto del mapa y correo) y busca la web a las que no tienen. Dos trabajos en paralelo, `web` y `busca`, cada media hora. Solo rellena lo que está vacío y respeta el `robots.txt`.
 Usa `API_URL` y `API_CLAVE` y, opcionales, `CAPTA_GEMINI_API_KEY` (lee cartas que son una foto) y `CAPTA_GROQ_API_KEY` (busca cuando los buscadores cortan).
+
+## Escritor
+
+`escritor.py` escribe la descripción de cada ficha con palabras propias, en tres idiomas, a partir de la web del propio local. Primero las que Google ya enseña. Comprueba que no copie frases ni ponga cifras que no estén en la web.
