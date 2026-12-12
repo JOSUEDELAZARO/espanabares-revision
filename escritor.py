@@ -21,6 +21,7 @@ import urllib.parse
 
 import agente
 import captador as c
+import lengua
 
 MINUTOS = float(os.environ.get("MINUTOS", "25"))
 LOTE = int(os.environ.get("LOTE", "12"))
@@ -48,7 +49,13 @@ REGLAS
 - Prohibidas las frases hechas y la publicidad («lugar ideal», «experiencia única», «delicioso», «inigualable», «para todos los gustos», «experiencia gastronómica», «lugar perfecto», «paladar», «para disfrutar», «en el corazón de»), las opiniones de clientes, puntuaciones y premios que no diga su web.
 - No pongas teléfonos, correos, direcciones web, precios, horarios, ofertas, fechas, vacantes ni el nombre de artistas o actuaciones de la programación: ya salen en la ficha o caducan.
 - Nada de muertes, herencias, traspasos, pleitos ni vida privada.
-- No llames «bar» a lo que no lo es: usa su tipo. Castellano de España, con todas las tildes.
+- No llames «bar» a lo que no lo es: usa su tipo.
+
+CASTELLANO DE ESPAÑA, IMPECABLE (es clave)
+- Ortografía y gramática sin una sola falta: tildes, concordancias, régimen de los verbos, puntuación. Solo palabras que existen.
+- Léxico de España, rico y preciso, como el de un buen redactor de gastronomía: «zumo», «camarero», «aparcamiento», «cócteles», «para llevar», «a domicilio», «postres caseros», «brasa», «guiso», «vermú». Nada de americanismos ni de inglés si hay palabra española.
+- Ni una palabra suelta en catalán, gallego, inglés o italiano que no sea nombre propio o nombre de un plato; si la web está en otro idioma, tradúcelo.
+- Frases naturales, de persona: sin gerundios encadenados («ofreciendo», «destacando», «permitiendo»), sin pasivas de folleto y sin calcos del inglés.
 
 PARA QUE LO ENCUENTREN (Google y los buscadores con IA)
 - La PRIMERA FRASE es la que enseñan Google y las IA: sola tiene que decir qué es (su tipo o su cocina), cómo se llama y en qué población está, con lo que más lo distingue. Como mucho 150 caracteres, completa, en mayúscula inicial. «Arranque» dice qué rasgo destacar en ella; no es texto para copiar.
@@ -66,6 +73,8 @@ Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…
 
 CORRECTOR = """Eres corrector de textos de un directorio de hostelería de España. Te paso {n} descripciones en castellano («es»), inglés («en») y alemán («de»). Devuélvelas corregidas, listas para publicar.
 
+- Castellano de España impecable, con léxico de aquí (nada de americanismos ni de inglés si hay palabra española) y frases naturales: cambia los gerundios encadenados («ofreciendo», «destacando») por frases normales.
+- «avisos» es lo que ha encontrado un corrector automático en ese texto: arréglalos todos, salvo los que sean nombres propios o de platos.
 - Corrige TODAS las faltas: ortografía, tildes, concordancia («la discotecas»), palabras que no existen («influyencias»), palabras catalanas, gallegas, portuguesas o italianas sueltas dentro del castellano (salvo nombres propios y de platos: «manteiga» es mantequilla, «untáveis» es untables) y artículos mal puestos («la Carrer de Dalt» es «el Carrer de Dalt»).
 - Corrige lo que no tiene sentido (un plato salado entre los postres, frases cortadas) quitándolo si no se puede arreglar.
 - Cambia las muletillas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se basa en», «destacando por», «combina tradición y modernidad») por frases directas y variadas, y quita las frases que no dicen nada («el ambiente es informal y centrado en la comida»).
@@ -189,6 +198,9 @@ def main():
     if not c.URL or not c.CLAVE or not CADENA:
         c.log("Faltan secretos")
         sys.exit(1)
+    if not lengua.lista():   # sin corrector no se escribe nada
+        c.log("El corrector no arranca: no se escribe")
+        sys.exit(1)
     fin = time.time() + MINUTOS * 60
     total = collections.Counter()
     while time.time() < fin - 150 and any(k not in FUERA for k in CADENA):
@@ -229,14 +241,21 @@ def main():
                     if isinstance(x, dict) and str(x.get("id", "")).isdigit():
                         res[int(x["id"])] = x
                 # Segunda lectura: un corrector repasa faltas, palabras inventadas y muletillas antes de entregar (12/12/2026)
-                van = [{"id": i, "es": x.get("es", ""), "en": x.get("en", ""), "de": x.get("de", "")} for i, x in res.items() if len(str(x.get("es", ""))) > 200]
+                webs = {f["id"]: " ".join([f["txt"], f["nombre"], f["direccion"], f["zona"], f["ciudad"], f["provincia"]]) for f in g}
+                van = [{"id": i, "es": str(x.get("es", "")), "en": str(x.get("en", "")), "de": str(x.get("de", ""))} for i, x in res.items() if i in webs and len(str(x.get("es", ""))) > 200]
+                for v in van:
+                    v["avisos"] = {k: lengua.avisos(v[k], k, webs[v["id"]]) for k in ("es", "en", "de") if v[k]}
+                    CUENTA["avisos del corrector"] += sum(len(a) for a in v["avisos"].values())
                 r2 = preguntar(CORRECTOR.format(n=len(van), textos=json.dumps(van, ensure_ascii=False))) if van else None
                 bien = {int(x["id"]): x for x in (r2[1] if r2 else []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
                 for v in van:
                     b = bien.get(v["id"])
                     if b and len(str(b.get("es", ""))) >= 0.6 * len(str(v["es"])):
                         res[v["id"]].update({k: str(b.get(k) or v[k]) for k in ("es", "en", "de")})
-                        CUENTA["corregidas"] += 1
+                        mal = lengua.faltas(res[v["id"]]["es"], webs[v["id"]])
+                        CUENTA["con faltas aún" if mal else "corregidas"] += 1
+                        if mal:
+                            res[v["id"]]["mal"] = "; ".join(mal)[:150]
                     else:
                         del res[v["id"]]   # sin repasar no se publica
                         CUENTA["sin corregir"] += 1
@@ -246,6 +265,8 @@ def main():
                     items.append({"id": f["id"], "estado": "libera"})
                 elif not x:
                     items.append({"id": f["id"], "estado": "libera"})
+                elif x.get("mal"):
+                    items.append({"id": f["id"], "estado": "rechazado", "motivo": "falta: " + x["mal"], "ia": r[0]})
                 elif str(x.get("suya", "si")).lower().startswith("no"):
                     # Solo se da por ajena si además ni su teléfono ni su nombre están en lo leído
                     t = re.sub(r"\D", "", f["txt"])

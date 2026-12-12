@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""
+Corrector de verdad (no una IA) para los textos de las fichas: LanguageTool, gratuito, arrancado dentro de la propia
+ejecución de GitHub (no se manda nada a nadie). Encargo del 12/12/2026: buen léxico, gramática y ortografía de España.
+
+  avisos(texto, idioma, fuente)  lista de avisos legibles, para dárselos a la IA que corrige
+  faltas(texto, fuente)          lo que NO puede quedar en un texto en castellano: si devuelve algo, no se publica
+"""
+import json
+import re
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+
+URL = "http://localhost:8081/v2/check"
+CODIGO = {"es": "es", "en": "en-GB", "de": "de-DE"}
+SIN = "TYPOGRAPHY,STYLE,REDUNDANCY,CASING,REPETITIONS_STYLE,CREATIVE_WRITING,TEXT_ANALYSIS,WIKIPEDIA"
+
+# Palabras que en España se dicen de otra manera, o que sobran en inglés habiendo una española
+DE_AQUI = {
+    r"jugos?": "zumo", r"mesero[s]?|mesera[s]?": "camarero", r"platillos?": "plato", r"estacionamientos?": "aparcamiento", r"celular(es)?": "móvil",
+    r"computadoras?": "ordenador", r"ordenar (comida|platos|online)": "pedir", r"ingresar (al|en el) (local|restaurante)": "entrar", r"rentar": "alquilar",
+    r"locaciones?|locación": "local, sitio", r"aperturad[oa]s?|aperturar|aperturó": "abrir", r"ofertan|ofertar|oferta de manera": "ofrecer",
+    r"botanas?": "aperitivo", r"cocktails?|cocteles|coctel": "cóctel, cócteles", r"cocktelería|cocteleria": "coctelería", r"delivery": "servicio a domicilio",
+    r"to go|take ?-?away": "para llevar", r"indoor": "interior", r"outdoor": "exterior", r"food ?truck": "gastroneta o «food truck» si es su nombre",
+    r"durazno[s]?": "melocotón", r"frijol(es)?": "alubia, judía", r"maní": "cacahuete", r"refacciones": "reformas", r"acá": "aquí", r"ustedes": "(no tratar al lector)",
+    r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"picadas": "para picar",
+}
+
+
+def _llano(t):
+    t = unicodedata.normalize("NFC", (t or "").lower())
+    return " " + " ".join(re.findall(r"\w+", t)) + " "
+
+
+def lista(segundos=100):
+    fin = time.time() + segundos
+    while time.time() < fin:
+        try:
+            if _pedir("Esto es una prueba.", "es") is not None:
+                return True
+        except Exception:
+            time.sleep(3)
+    return False
+
+
+def _pedir(texto, idioma):
+    d = urllib.parse.urlencode({"text": texto, "language": CODIGO[idioma], "disabledCategories": SIN}).encode()
+    with urllib.request.urlopen(urllib.request.Request(URL, data=d), timeout=60) as r:
+        return json.loads(r.read().decode("utf-8")).get("matches") or []
+
+
+def _mirar(texto, idioma, fuente):
+    """(trozo, tipo, regla, mensaje, sugerencias, dudoso). Dudoso: nombre propio o palabra que usa su propia web."""
+    web, o = _llano(fuente), []
+    for m in _pedir(texto, idioma):
+        # LanguageTool cuenta en unidades UTF-16
+        b = texto.encode("utf-16-le")
+        tz = b[m["offset"] * 2:(m["offset"] + m["length"]) * 2].decode("utf-16-le", "ignore")
+        regla, cat = m["rule"]["id"], m["rule"].get("category", {}).get("id", "")
+        tipo = "ortografia" if m["rule"].get("issueType") == "misspelling" or "MORFOLOGIK" in regla or "SPELL" in regla else "gramatica"
+        propio = bool(re.search(r"(?<![.!?»] )(?<!^)[A-ZÁÉÍÓÚÑÜ]", tz)) or tz[:1].isupper()
+        dudoso = propio or (tipo == "ortografia" and _llano(tz) in web)
+        o.append((tz, tipo, regla + "/" + cat, m.get("message", ""), [r["value"] for r in m.get("replacements", [])[:3]], dudoso))
+    return o
+
+
+def _fuera(texto):
+    o = []
+    for p, bien in DE_AQUI.items():
+        for m in re.finditer(r"(?<!\w)(?:" + p + r")(?!\w)", texto):   # con mayúscula será un nombre
+            o.append((m.group(0), bien))
+    return o
+
+
+def avisos(texto, idioma, fuente=""):
+    o = ["«{}»: {}{}{}".format(t, msg, " → " + " / ".join(s) if s else "", " (puede ser un nombre: si lo es, déjalo)" if d else "")
+         for t, _, _, msg, s, d in _mirar(texto, idioma, fuente)]
+    if idioma == "es":
+        o += ["«{}» no se dice así en España → {}".format(a, b) for a, b in _fuera(texto)]
+    return o[:14]
+
+
+def faltas(texto, fuente=""):
+    return ["{} ({})".format(t, r) for t, _, r, _, _, d in _mirar(texto, "es", fuente) if not d] + ["{} (léxico)".format(a) for a, _ in _fuera(texto)]
