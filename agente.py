@@ -4,7 +4,8 @@ Agentes de revisión de fichas de españabares.es (se ejecuta en GitHub Actions)
 
 Tres papeles que se encadenan, sin depender de uno solo:
 
-  1. BUSCADOR  -> busca cada ficha en varios buscadores; si uno corta, pasa al siguiente.
+  1. BUSCADOR  -> busca cada ficha en varios buscadores; si uno corta, pasa al siguiente. Si cortan todos, busca con la
+                  herramienta de búsqueda de Groq (browser_search), que es un servicio previsto para esto y entra en la cuenta gratis.
   2. LECTOR    -> una IA lee las páginas y devuelve la ficha corregida. Cadena de IA gratuitas:
                   Gemini (dos modelos) -> Groq -> Cerebras. Si una agota el cupo del día, sigue la siguiente.
   3. REVISOR   -> solo antes de BORRAR o CERRAR una ficha: otra IA, de OTRA empresa, tiene que confirmarlo.
@@ -21,6 +22,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,13 +44,16 @@ if GEMINI_KEY:
         if m.strip():
             CADENA.append(("gemini", m.strip()))
 if GROQ_KEY:
-    for m in os.environ.get("GROQ_MODELOS", "openai/gpt-oss-120b,llama-3.3-70b-versatile").split(","):
+    for m in os.environ.get("GROQ_MODELOS", "openai/gpt-oss-120b,qwen/qwen3.8-27b").split(","):
         if m.strip():
             CADENA.append(("groq", m.strip()))
 if CEREBRAS_KEY:
     for m in os.environ.get("CEREBRAS_MODELOS", "gpt-oss-120b,llama-3.3-70b").split(","):
         if m.strip():
             CADENA.append(("cerebras", m.strip()))
+
+# Modelos de Groq que traen buscador propio. El 20b primero: no gasta el cupo del 120b, que hace falta para leer.
+BUSCADORES_IA = [m.strip() for m in os.environ.get("GROQ_BUSCADORES", "openai/gpt-oss-20b,openai/gpt-oss-120b").split(",") if m.strip()] if GROQ_KEY else []
 
 AGOTADOS = set()  # (proveedor, modelo) que han dicho «se acabó el cupo» en esta ejecución
 
@@ -141,6 +146,47 @@ MOTORES = [
 CORTADOS = {}  # motor -> hora hasta la que no se usa
 
 
+def buscar_ia(f):
+    """Búsqueda con Groq. Devuelve (urls, notas, fiable). Las direcciones salen de los resultados de la herramienta, no de lo
+    que escribe el modelo: las páginas se leen después aquí, como con cualquier otro buscador."""
+    q = ("Busca en internet este negocio español: «{}», {} {} {}. Teléfono {}. Dime qué es, si es un local de hostelería, si sigue "
+         "abierto, y las direcciones (URL) de su web, sus redes y las páginas donde aparece. Solo lo que veas en las páginas y solo "
+         "de ESE local (misma calie, población o teléfono); si hay otro negocio con el mismo nombre en otro sitio, dilo aparte. Máximo 150 palabras."
+         ).replace("calie", "calle").format(f["nombre"], f["direccion"], f["ciudad"], f["provincia"], " ".join(f.get("telefonos", [])) or "desconocido")
+    for modelo in BUSCADORES_IA:
+        if ("busca", modelo) in AGOTADOS:
+            continue
+        cuerpo = {"model": modelo, "messages": [{"role": "user", "content": q}], "tools": [{"type": "browser_search"}],
+                  "tool_choice": "required", "reasoning_effort": "low", "temperature": 0.2, "max_completion_tokens": 1200}
+        for intento in (1, 2):
+            cod, txt = http("https://api.groq.com/openai/v1/chat/completions", cuerpo, {"Authorization": "Bearer " + GROQ_KEY}, timeout=120)
+            if cod == 429 and intento == 1 and re.search(r"per minute|TPM|RPM", txt):
+                time.sleep(45)
+                continue
+            break
+        if cod == 429:
+            AGOTADOS.add(("busca", modelo))
+            log("   búsqueda de Groq sin cupo:", modelo)
+            continue
+        if cod != 200:
+            log("   búsqueda de Groq", modelo, "HTTP", cod, motivo_error(txt))
+            continue
+        m = ((json.loads(txt).get("choices") or [{}])[0].get("message") or {})
+        crudo = json.dumps(m.get("executed_tools") or [], ensure_ascii=False)
+        urls = _filtrar([u.rstrip(".,;)]\\") for u in re.findall(r"https?://[^\s\"'<>\\【】]+", crudo)])
+        return urls, (m.get("content") or "")[:1800], bool(m.get("executed_tools"))
+    return [], "", False
+
+
+def motivo_error(txt):
+    """El tipo de error de una IA, sin datos (los registros de GitHub son públicos)."""
+    try:
+        e = json.loads(txt).get("error") or {}
+        return str(e.get("code") or e.get("status") or e.get("type") or "")[:60]
+    except Exception:
+        return ""
+
+
 class BuscadorCortado(Exception):
     """Los buscadores no contestan: no es lo mismo que «no hay nada en internet»."""
 
@@ -227,6 +273,7 @@ def preguntar(prov, modelo, prompt, urls):
         if cod == 429:
             raise Cupo()
         if cod != 200:
+            log("   ", modelo, "HTTP", cod, motivo_error(txt))
             return "", []
         j = json.loads(txt)
         c = (j.get("candidates") or [{}])[0]
@@ -253,6 +300,7 @@ def preguntar(prov, modelo, prompt, urls):
         if cod == 429:
             raise Cupo()
     if cod != 200:
+        log("   ", modelo, "HTTP", cod, motivo_error(txt))
         return "", []
     j = json.loads(txt)
     return ((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "", []
@@ -318,6 +366,75 @@ def mismo_local(f, textos):
     return any(t in x for t in tels for x in juntos)
 
 
+HOSTELERIA = re.compile(r"\b(restaurantes?|restaurants?|restauraci[oó]n|bar|bares|caf[eé]s?|cafeter[ií]as?|coffee|carta|men[uú]s? del d[ií]a|men[uú]s? degustaci[oó]n|"
+                        r"cocina|cuina|sukaldea|platos|tapas|raciones|pinchos|pintxos|pizzas?|pizzer[ií]as?|cervezas?|cervecer[ií]a|taberna|tasca|mes[oó]n|"
+                        r"comidas?|cenas?|gastron[a-zóo]+|gastrobar|copas|c[oó]ctel(es|er[ií]a)?|cocktails?|pub|discoteca|helader[ií]a|helados|churros|churrer[ií]a|"
+                        r"asador|brasa|marisquer[ií]a|mariscos|arroces|paellas?|hamburgues(a|as|er[ií]a)|burgers?|kebab|sushi|bocadillos|vinos|sidrer[ií]a|bodega|terraza|men[uú]s)\b", re.I)
+
+
+def _llano(s):
+    s = unicodedata.normalize("NFD", (s or "").lower())
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", "".join(c for c in s if unicodedata.category(c) != "Mn")).split())
+
+
+def es_de_este_local(f, texto):
+    """¿Esta página habla de ESTE local? Su teléfono, o su población junto a su calle o a su código postal."""
+    if mismo_local(f, {"x": texto}):
+        return True
+    t = " " + _llano(texto) + " "
+    ciudad = _llano(re.sub(r"\(.*?\)", "", f.get("ciudad", "")))
+    if not ciudad or " " + ciudad + " " not in t:
+        return False
+    if f.get("codpos") and " " + f["codpos"] + " " in t:
+        return True
+    calle = [x for x in _llano(f.get("direccion", "")).split() if len(x) > 3 and not x.isdigit() and x not in ("calle", "avenida", "avda", "plaza", "paseo", "carretera", "local", "bajo")]
+    return any(" " + x + " " in t for x in calle)
+
+
+def clave_url(u):
+    return re.sub(r"^https?://(www\.)?|/+$", "", str(u or "").strip().lower())
+
+
+def quitar_ajenas(f, j, textos):
+    """La IA solo puede AÑADIR una web, unas redes o una ficha de otra página si se comprueba que son de este local. El 12/12/2026
+    casi todas las dudosas llevaban la web de otro negocio con el mismo nombre. Lo que no se comprueba se queda como estaba."""
+    ya = {clave_url(u) for u in f["urls"]}
+    buenas = {u: x for u, x in textos.items() if es_de_este_local(f, x)}
+    enlaces = None
+    fuera = 0
+    for k in ("Web", "Instagram", "Facebook", "TikTok", "TheFork", "Tripadvisor", "Reservas", "Google Maps"):
+        v = str(j.get(k) or "").strip()
+        if not v.lower().startswith("http") or clave_url(v) in ya:
+            continue
+        if any(clave_url(u) == clave_url(v) for u in buenas):
+            continue
+        if k == "Web" and es_de_este_local(f, leer(v, 20000)):
+            continue
+        if k != "Web":  # las redes casi nunca se dejan leer: valen si las enlaza una página comprobada del local
+            if enlaces is None:
+                enlaces = " ".join(http(u, timeout=15)[1].lower() for u in list(buenas)[:3])
+            if clave_url(v) and clave_url(v) in enlaces:
+                continue
+        j.pop(k, None)
+        fuera += 1
+    return fuera
+
+
+def web_ajena(f):
+    """La web de la ficha se abre bien, no habla de hostelería y no menciona ni el teléfono ni la población: es de otro."""
+    u = f.get("web") or ""
+    if not re.match(r"https?://", u, re.I):
+        u = "https://" + u if re.match(r"[a-z0-9.-]+\.[a-z]{2,}", u, re.I) else ""
+    if not u:
+        return False
+    t = leer(u, 20000)
+    # una sola palabra suelta no basta: las tiendas de muebles venden «cocinas» y «sillas de terraza»
+    if len(t) < 400 or len({m.group(0).lower() for m in HOSTELERIA.finditer(t)}) >= 2 or mismo_local(f, {"x": t}):
+        return False
+    ciudad = _llano(re.sub(r"\(.*?\)", "", f.get("ciudad", "")))
+    return not (ciudad and " " + ciudad + " " in " " + _llano(t) + " ")
+
+
 GRAVES = ("no es hosteleria", "no es hostelería", "cerrada definitivamente")
 
 
@@ -325,6 +442,11 @@ def procesar(f):
     q = " ".join(x for x in (f["nombre"], f["ciudad"], f["provincia"]) if x)
     motor, busca, fiable = buscar(q)
     busca = [u for u in busca if u not in f["urls"]]
+    notas = ""
+    if not busca and not fiable:  # los buscadores han cortado: se busca con Groq
+        busca, notas, fiable = buscar_ia(f)
+        busca = [u for u in busca if u not in f["urls"]]
+        motor = "groq" if fiable else motor
     todas = f["urls"] + busca
     if not todas and not fiable:
         raise BuscadorCortado()  # se libera sin gastar intento
@@ -336,15 +458,23 @@ def procesar(f):
         t = leer(u)
         if t:
             textos[u] = t
-    corto = bloque_fuentes(f, busca, textos, 6000)
-    largo = bloque_fuentes(f, busca, textos, 15000)
+    if notas:
+        textos_ia = dict(textos)
+        textos_ia["(resumen del buscador: es una pista, NO una fuente; no copies de aquí un dato que no salga en las páginas)"] = notas
+    else:
+        textos_ia = textos
+    corto = bloque_fuentes(f, busca, textos_ia, 6000)
+    largo = bloque_fuentes(f, busca, textos_ia, 15000)
     r = responder(f["prompt"], corto, largo, todas[:15])
     if not r:
         return None  # sin IA disponible: la ficha se libera
     prov, modelo, texto, j, leidas = r
     leidas = list(dict.fromkeys(leidas + list(textos.keys())))
+    quitadas = quitar_ajenas(f, j, textos)
+    if quitadas:
+        texto = json.dumps(j, ensure_ascii=False)
     datos = {"accion": "resultado", "id": f["id"], "estado": "hecha", "proveedor": prov, "modelo": modelo,
-             "texto": texto, "leidas": leidas}
+             "texto": texto, "leidas": leidas, "web_ajena": web_ajena(f)}
     rev = str(j.get("Revisión", j.get("Revision", ""))).strip().lower()
     if rev in GRAVES:
         c = confirmar(f, rev, corto, largo, todas[:15], prov)
@@ -352,8 +482,9 @@ def procesar(f):
             c["mismo_local"] = mismo_local(f, textos)
             datos["confirmacion"] = c
     cod, resp = api(datos)
-    return "{} ({} {}, {}, {}) -> {}".format(resp.get("estado", cod), prov, modelo, motor or "sin búsqueda",
-                                            len(leidas), resp.get("revision", ""))
+    return "{} ({} {}, {}, {}{}{}) -> {}".format(resp.get("estado", cod), prov, modelo, motor or "sin búsqueda", len(leidas),
+                                               ", {} enlaces sin comprobar fuera".format(quitadas) if quitadas else "",
+                                               ", web ajena" if datos["web_ajena"] else "", resp.get("revision", ""))
 
 
 def main():
