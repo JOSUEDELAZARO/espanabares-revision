@@ -55,6 +55,7 @@ CASTELLANO DE ESPAÑA, IMPECABLE (es clave)
 - Ortografía y gramática sin una sola falta: tildes, concordancias, régimen de los verbos, puntuación. Solo palabras que existen.
 - Léxico de España, rico y preciso, como el de un buen redactor de gastronomía: «zumo», «camarero», «aparcamiento», «cócteles», «para llevar», «a domicilio», «postres caseros», «brasa», «guiso», «vermú». Nada de americanismos ni de inglés si hay palabra española.
 - Ni una palabra suelta en catalán, gallego, inglés o italiano que no sea nombre propio o nombre de un plato; si la web está en otro idioma, tradúcelo.
+- No cambies de dueño un dato: el año del edificio no es el de la apertura del negocio, ni los premios de la cadena son del local. Si la web no lo dice claro, no lo pongas.
 - Oraciones completas, con su verbo, también la primera: nunca un rótulo («Madre Auga, cafetería en Cortegada.»), sino una frase («Madre Auga es una cafetería de Cortegada que…», «En Cortegada, junto al Miño, Madre Auga sirve…»).
 - La comida del mediodía es «la comida» (en España «almuerzo» suena a otra cosa).
 - Frases naturales, de persona: sin gerundios encadenados («ofreciendo», «destacando», «permitiendo»), sin pasivas de folleto y sin calcos del inglés.
