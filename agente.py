@@ -309,6 +309,15 @@ def confirmar(f, rev, fuentes_corto, fuentes_largo, urls, prov_lector):
             "cerrado": str(j.get("cerrado_definitivamente", "")), "prueba": str(j.get("prueba", ""))}
 
 
+def mismo_local(f, textos):
+    """¿Alguna página leída es de verdad la de ESTE local? Solo cuenta su teléfono: el 11/12 dos restaurantes se borraron
+    por la web de otro negocio que se llamaba parecido."""
+    tels = [re.sub(r"\D", "", str(t))[-9:] for t in f.get("telefonos", [])]
+    tels = [t for t in tels if len(t) == 9]
+    juntos = [re.sub(r"[\s.\-()/]", "", t) for t in textos.values()]
+    return any(t in x for t in tels for x in juntos)
+
+
 GRAVES = ("no es hosteleria", "no es hostelería", "cerrada definitivamente")
 
 
@@ -340,6 +349,7 @@ def procesar(f):
     if rev in GRAVES:
         c = confirmar(f, rev, corto, largo, todas[:15], prov)
         if c:
+            c["mismo_local"] = mismo_local(f, textos)
             datos["confirmacion"] = c
     cod, resp = api(datos)
     return "{} ({} {}, {}, {}) -> {}".format(resp.get("estado", cod), prov, modelo, motor or "sin búsqueda",
