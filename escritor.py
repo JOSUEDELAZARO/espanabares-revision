@@ -55,6 +55,8 @@ CASTELLANO DE ESPAÑA, IMPECABLE (es clave)
 - Ortografía y gramática sin una sola falta: tildes, concordancias, régimen de los verbos, puntuación. Solo palabras que existen.
 - Léxico de España, rico y preciso, como el de un buen redactor de gastronomía: «zumo», «camarero», «aparcamiento», «cócteles», «para llevar», «a domicilio», «postres caseros», «brasa», «guiso», «vermú». Nada de americanismos ni de inglés si hay palabra española.
 - Ni una palabra suelta en catalán, gallego, inglés o italiano que no sea nombre propio o nombre de un plato; si la web está en otro idioma, tradúcelo.
+- Oraciones completas, con su verbo, también la primera: nunca un rótulo («Madre Auga, cafetería en Cortegada.»), sino una frase («Madre Auga es una cafetería de Cortegada que…», «En Cortegada, junto al Miño, Madre Auga sirve…»).
+- La comida del mediodía es «la comida» (en España «almuerzo» suena a otra cosa).
 - Frases naturales, de persona: sin gerundios encadenados («ofreciendo», «destacando», «permitiendo»), sin pasivas de folleto y sin calcos del inglés.
 
 PARA QUE LO ENCUENTREN (Google y los buscadores con IA)
@@ -78,6 +80,7 @@ CORRECTOR = """Eres corrector de textos de un directorio de hostelería de Espa�
 - Corrige TODAS las faltas: ortografía, tildes, concordancia («la discotecas»), palabras que no existen («influyencias»), palabras catalanas, gallegas, portuguesas o italianas sueltas dentro del castellano (salvo nombres propios y de platos: «manteiga» es mantequilla, «untáveis» es untables) y artículos mal puestos («la Carrer de Dalt» es «el Carrer de Dalt»).
 - Corrige lo que no tiene sentido (un plato salado entre los postres, frases cortadas) quitándolo si no se puede arreglar.
 - Cambia las muletillas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se basa en», «destacando por», «combina tradición y modernidad») por frases directas y variadas, y quita las frases que no dicen nada («el ambiente es informal y centrado en la comida»).
+- Toda oración lleva verbo: si la primera es un rótulo («Madre Auga, cafetería en Cortegada.»), conviértela en frase.
 - La PRIMERA FRASE se queda diciendo qué es, cómo se llama y en qué población está, en 150 caracteres como mucho.
 - NO añadas ningún dato, plato, cifra ni adjetivo que no esté. No acortes lo que está bien. Conserva los dos párrafos (\\n\\n).
 - «en» y «de» dicen lo mismo que el «es» ya corregido, en inglés y alemán naturales y sin errores de traducción.

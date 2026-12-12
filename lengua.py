@@ -28,6 +28,11 @@ DE_AQUI = {
     r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"picadas": "para picar",
 }
 
+CON_VERBO = re.compile(r"(?i)\b(es|son|está|están|fue|va|da|dan|abre|abrió|hay|lleva|llevan|nació|nace|vive|sirven?|ofrecen?|reúnen?|unen?|tienen?|hacen?|ocupan?|"
+                       r"cocinan?|asan?|miran?|preparan?|elaboran?|combinan?|mezclan?|funcionan?|encuentra|sitúa|ubica|centra|especializa|dedica|dispone|cuenta|"
+                       r"propone|recibe|acoge|conserva|mantiene|destaca|forma|trabaja|trae|rinde|apuesta|celebra|organiza|permite|incluye|pertenece|recupera|"
+                       r"convierte|presenta|comparte|fusiona|gira|parte|invita|sale|hornean?|fríen?|guisan?|vende|regenta|dirige|gestiona|firma|define|distingue)\b")
+
 
 def _llano(t):
     t = unicodedata.normalize("NFC", (t or "").lower())
@@ -79,6 +84,8 @@ def avisos(texto, idioma, fuente=""):
          for t, _, _, msg, s, d in _mirar(texto, idioma, fuente)]
     if idioma == "es":
         o += ["«{}» no se dice así en España → {}".format(a, b) for a, b in _fuera(texto)]
+        if not CON_VERBO.search(re.split(r"(?<=[.!?])\s", texto, maxsplit=1)[0]):
+            o.insert(0, "La primera frase no tiene verbo: conviértela en una oración completa")
     return o[:14]
 
 
