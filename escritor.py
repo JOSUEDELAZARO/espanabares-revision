@@ -36,9 +36,9 @@ FUERA = set()
 CUENTA = collections.Counter()
 INTERIOR = re.compile(r"(nosotros|quienes|qui[eé]n|historia|sobre|about|local|restaurante|cocina|carta|men[uú]|especialidad|filosof|conocenos|con[oó]cenos|el-bar|espacio)", re.I)
 NO_INTERIOR = re.compile(r"(cookie|privac|legal|aviso|reserv|contact|blog|noticia|tienda|shop|cart|login|cuenta|empleo|trabaja|politica|terminos|condiciones|\.(jpe?g|png|webp|pdf|zip)$)", re.I)
-ARRANQUES = ["por lo que se come allí (un plato o producto concreto)", "por la calle, el barrio o el entorno donde está", "por el tipo de cocina y cómo la trabajan",
-             "por cómo es el local por dentro o su terraza", "por para qué momento del día sirve", "por su origen o quién lo lleva, si la web lo cuenta",
-             "por el nombre del local y lo que lo distingue", "por la población y qué aporta el local allí"]
+ARRANQUES = ["lo que se come allí (un plato o producto concreto)", "la calle, el barrio o el entorno donde está", "el tipo de cocina y cómo la trabajan",
+             "cómo es el local por dentro o su terraza", "para qué momento del día sirve", "su origen o quién lo lleva, si la web lo cuenta",
+             "el nombre del local y lo que lo distingue", "la población y qué aporta el local allí"]
 ENCARGO = """Eres redactor de españabares.es, un directorio de hostelería de España. Escribe la descripción de {n} locales, cada una a partir SOLO de sus datos y de lo que dice su propia web.
 
 REGLAS
@@ -50,7 +50,7 @@ REGLAS
 - Nada de muertes, herencias, traspasos, pleitos ni vida privada.
 - No llames «bar» a lo que no lo es: usa su tipo. Castellano de España, con todas las tildes.
 - «es»: entre 350 y 800 caracteres, en uno o dos párrafos (sepáralos con \\n\\n). «en» y «de»: la misma información en inglés y en alemán naturales; los nombres de los platos españoles se dejan y, si hace falta, se explican.
-- Empieza cada texto como se indica en «arranque», y no empieces dos igual.
+- «Arranque» dice de qué tiene que HABLAR la primera frase; no es texto para copiar. La primera frase empieza en mayúscula, es completa y se entiende sola (nunca «por la carne a la brasa…»). No empieces dos igual.
 - «suya»: "si" si la web es de ese local (o de su grupo y habla de él) y es de hostelería; "no" si es de OTRO negocio, está en venta o no tiene que ver. Con "no", deja los textos vacíos.
 - «hay»: "si" si la web da información concreta suficiente; "no" si apenas dice nada. Con "no", deja los textos vacíos.
 
