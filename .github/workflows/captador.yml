@@ -1,0 +1,34 @@
+name: Captador
+
+# Cada media hora: completa las fichas con lo que dice la web de cada local y busca la web a las que no tienen.
+on:
+  schedule:
+    - cron: "22,52 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  captar:
+    strategy:
+      fail-fast: false
+      matrix:
+        modo: [web, busca]
+    concurrency:
+      group: captador-${{ matrix.modo }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pypdf
+      - name: Captador
+        run: python3 captador.py
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          API_CLAVE: ${{ secrets.API_CLAVE }}
+          CAPTA_GEMINI_API_KEY: ${{ secrets.CAPTA_GEMINI_API_KEY }}
+          CAPTA_GROQ_API_KEY: ${{ secrets.CAPTA_GROQ_API_KEY }}
+          MODO: ${{ matrix.modo }}
+          MINUTOS: "25"
