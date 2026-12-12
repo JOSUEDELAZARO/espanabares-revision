@@ -392,7 +392,7 @@ VACIAS = {"bar", "bares", "restaurante", "restaurant", "cafeteria", "cafe", "pub
 def palabras(f):
     sitio = set((agente._llano(f.get("ciudad") or "") + " " + agente._llano(f.get("provincia") or "")).split())
     p = [w for w in agente._llano(f["nombre"]).split() if len(w) >= 3 and w not in VACIAS and w not in sitio]
-    return p or [w for w in agente._llano(f["nombre"]).split() if len(w) >= 3]
+    return p  # vacío («JM's Cafe»): no hay con qué distinguirlo de otro, así que no se busca
 
 
 def es_suya(f, u, h):
@@ -475,6 +475,8 @@ def procesar(f, fin):
             r = leer_local(f, f["web"])
         else:
             buscable = bool(f.get("telefonos")) and f["n"] < int(os.environ.get("BUSQUEDAS", "40"))
+            if not palabras(f):
+                return {"id": f["id"], "estado": "nada"}
             web, portada = buscar_web(f, fin, buscable)
             if web is None:
                 return {"id": f["id"], "estado": "libera"}
