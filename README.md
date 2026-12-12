@@ -8,3 +8,8 @@ Agentes que revisan las fichas del directorio de hostelería españabares.es, gr
 
 El servidor del sitio reparte las fichas y decide qué se escribe; este repositorio no guarda datos ni claves.
 Las claves van en *Settings → Secrets and variables → Actions*: `API_URL`, `API_CLAVE`, `GEMINI_API_KEY` y, opcionales, `GROQ_API_KEY` y `CEREBRAS_API_KEY`.
+
+## Captador
+
+`captador.py` completa las fichas con lo que dice la web de cada local (precio calculado desde su carta, teléfono, redes, punto del mapa y correo) y busca la web a las que no tienen. Dos trabajos en paralelo, `web` y `busca`, cada media hora. Solo rellena lo que está vacío y respeta el `robots.txt`.
+Usa `API_URL` y `API_CLAVE` y, opcionales, `CAPTA_GEMINI_API_KEY` (lee cartas que son una foto) y `CAPTA_GROQ_API_KEY` (busca cuando los buscadores cortan).

@@ -310,7 +310,13 @@ def leer_local(f, web, portada=None):
     en = enlaces(h, fin)
     mio = host(fin)
     cartas = [u for u, t in en if (CARTA.search(t) or CARTA.search(urllib.parse.unquote(urllib.parse.urlparse(u).path).replace("_", " ").replace("-", " "))) and not NO_CARTA.search(u + " " + t)]
-    cartas = [u for u in dict.fromkeys(cartas) if u.rstrip("/") != fin.rstrip("/")][:3]
+    # En la web de un grupo, «/restaurant/otro-local/» es la carta del vecino, no la suya.
+    mia = urllib.parse.urlparse(fin).path.rstrip("/")
+    grupo = mia.rsplit("/", 1)[0] if mia.count("/") >= 2 else ""
+    def vecina(u):
+        p = urllib.parse.urlparse(u).path.rstrip("/")
+        return bool(grupo) and host(u) == mio and p.startswith(grupo + "/") and not p.startswith(mia) and not CARTA.search(p[len(grupo):].replace("-", " "))
+    cartas = [u for u in dict.fromkeys(cartas) if u.rstrip("/") != fin.rstrip("/") and not vecina(u)][:3]
     contactos = [u for u, t in en if host(u) == mio and CONTACTO.search(u + " " + t)][:2]
     precios, visto, fuente = precios_de(llano_html(h)), [], fin
     escaneadas = []
