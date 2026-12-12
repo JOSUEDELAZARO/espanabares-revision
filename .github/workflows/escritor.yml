@@ -1,0 +1,30 @@
+name: Escritor
+
+# Cada media hora: escribe con palabras propias el texto de las fichas, primero las que Google ya enseña.
+on:
+  schedule:
+    - cron: "14,44 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: escritor
+  cancel-in-progress: false
+
+jobs:
+  escribir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+      - name: Escritor
+        run: python3 escritor.py
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          API_CLAVE: ${{ secrets.API_CLAVE }}
+          CAPTA_GEMINI_API_KEY: ${{ secrets.CAPTA_GEMINI_API_KEY }}
+          CAPTA_GROQ_API_KEY: ${{ secrets.CAPTA_GROQ_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MINUTOS: "25"
