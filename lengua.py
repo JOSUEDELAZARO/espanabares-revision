@@ -25,7 +25,7 @@ DE_AQUI = {
     r"botanas?": "aperitivo", r"cocktails?|cocteles|coctel": "cóctel, cócteles", r"cocktelería|cocteleria": "coctelería", r"delivery": "servicio a domicilio",
     r"to go|take ?-?away": "para llevar", r"indoor": "interior", r"outdoor": "exterior", r"food ?truck": "gastroneta o «food truck» si es su nombre",
     r"durazno[s]?": "melocotón", r"frijol(es)?": "alubia, judía", r"maní": "cacahuete", r"refacciones": "reformas", r"acá": "aquí", r"ustedes": "(no tratar al lector)",
-    r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"smoothies?": "batido", r"toppings?": "ingredientes para añadir", r"after ?works?": "copa después del trabajo", r"snacks?": "aperitivo, picoteo", r"parking": "aparcamiento", r"chef ejecutivo": "jefe de cocina", r"picadas": "para picar",
+    r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"smoothies?": "batido", r"toppings?": "ingredientes para añadir", r"after ?works?": "copa después del trabajo", r"snacks?": "aperitivo, picoteo", r"burgers?": "hamburguesa", r"shakes?": "batido", r"finger food": "para comer con las manos", r"online": "por internet", r"parking": "aparcamiento", r"chef ejecutivo": "jefe de cocina", r"picadas": "para picar",
 }
 
 CON_VERBO = re.compile(r"(?i)\b(es|son|está|están|fue|va|da|dan|abre|abrió|hay|lleva|llevan|nació|nace|vive|sirven?|ofrecen?|reúnen?|unen?|tienen?|hacen?|ocupan?|"

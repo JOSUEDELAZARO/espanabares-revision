@@ -32,7 +32,7 @@ if c.GEMINI:
     CADENA += [("gemini", m, c.GEMINI) for m in ("gemini-3.5-flash", "gemini-3.5-flash-lite")]
 for k in (c.GROQ, GROQ2):
     if k:
-        CADENA += [("groq", m, k) for m in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b")]
+        CADENA += [("groq", "openai/gpt-oss-120b", k)]   # nada de modelos pequeños: escriben con giros que no son de aquí (12/12/2026)
 FUERA = set()
 CUENTA = collections.Counter()
 INTERIOR = re.compile(r"(nosotros|quienes|qui[eé]n|historia|sobre|about|local|restaurante|cocina|carta|men[uú]|especialidad|filosof|conocenos|con[oó]cenos|el-bar|espacio)", re.I)
@@ -78,6 +78,7 @@ CORRECTOR = """Eres corrector de textos de un directorio de hostelería de Espa�
 - Castellano de España impecable, con léxico de aquí (nada de americanismos ni de inglés si hay palabra española) y frases naturales: cambia los gerundios encadenados («ofreciendo», «destacando») por frases normales.
 - «avisos» es lo que ha encontrado un corrector automático en ese texto: arréglalos todos, salvo los que sean nombres propios o de platos.
 - Corrige TODAS las faltas: ortografía, tildes, concordancia («la discotecas»), palabras que no existen («influyencias»), palabras catalanas, gallegas, portuguesas o italianas sueltas dentro del castellano (salvo nombres propios y de platos: «manteiga» es mantequilla, «untáveis» es untables) y artículos mal puestos («la Carrer de Dalt» es «el Carrer de Dalt»).
+- Lee cada frase como la leería un filólogo español y rehaz la que suene traducida, se repita o esté mal construida («su fundadora familia» es «la familia fundadora»; «el menú ofrece menús del día» es «hay menú del día»; «saludable… saludables» en la misma frase).
 - Corrige lo que no tiene sentido (un plato salado entre los postres, frases cortadas) quitándolo si no se puede arreglar.
 - Cambia las muletillas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se basa en», «destacando por», «combina tradición y modernidad») por frases directas y variadas, y quita las frases que no dicen nada («el ambiente es informal y centrado en la comida»).
 - Toda oración lleva verbo: si la primera es un rótulo («Madre Auga, cafetería en Cortegada.»), conviértela en frase.
@@ -210,7 +211,8 @@ def main():
         cod, r = api({"accion": "textos_lote", "n": LOTE})
         fichas = r.get("fichas") or []
         if cod != 200 or not fichas:
-            c.log("Sin lote:", cod, str(r.get("error", ""))[:80])
+            # Si llega una página en vez de datos es el cortafuegos del alojamiento: se deja y lo intenta la pasada siguiente
+            c.log("Sin lote:", cod, "el alojamiento ha respondido con una página" if "<html" in str(r.get("error", "")).lower() else str(r.get("error", ""))[:80])
             break
         ex = cf.ThreadPoolExecutor(12)
         fut = {ex.submit(leer, f): f for f in fichas}
@@ -249,6 +251,10 @@ def main():
                 for v in van:
                     v["avisos"] = {k: lengua.avisos(v[k], k, webs[v["id"]]) for k in ("es", "en", "de") if v[k]}
                     CUENTA["avisos del corrector"] += sum(len(a) for a in v["avisos"].values())
+                # Sin avisos firmes no hace falta la segunda lectura: se ahorra cupo para otro local
+                limpios = [v for v in van if not any("puede ser un nombre" not in a for l in v["avisos"].values() for a in l)]
+                CUENTA["limpias a la primera"] += len(limpios)
+                van = [v for v in van if v not in limpios]
                 r2 = preguntar(CORRECTOR.format(n=len(van), textos=json.dumps(van, ensure_ascii=False))) if van else None
                 bien = {int(x["id"]): x for x in (r2[1] if r2 else []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
                 for v in van:
