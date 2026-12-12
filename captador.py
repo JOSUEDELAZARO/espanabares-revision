@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""
+Captador de españabares.es (se ejecuta en GitHub Actions). El primero de los tres encargados: captar -> revisar -> enviar.
+
+Pide al servidor fichas a las que les faltan datos y los trae de la web del PROPIO local:
+
+  modo web    fichas con web      -> precio (de su carta), redes, teléfono, punto del mapa y correo
+  modo busca  fichas sin web      -> 1) prueba los dominios que podría tener  2) buscadores  3) búsqueda de Groq
+              Una web solo se da por buena si en ella sale el teléfono del local, o su nombre con su calle o su código postal.
+
+Casi todo se hace sin IA. La IA (Gemini) solo lee cartas que son una foto o un PDF escaneado, y Groq solo busca.
+No inventa: si la carta no da para calcular el precio, se queda sin precio. El servidor solo rellena lo vacío.
+
+Secretos: API_URL, API_CLAVE y, opcionales, CAPTA_GEMINI_API_KEY y CAPTA_GROQ_API_KEY (cuentas propias del captador).
+En los registros de GitHub (públicos) solo salen recuentos.
+"""
+import base64
+import collections
+import concurrent.futures as cf
+import html
+import io
+import json
+import os
+import re
+import socket
+import ssl
+import statistics
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import urllib.robotparser
+
+import agente  # búsqueda y utilidades compartidas con la revisión
+
+try:
+    import pypdf
+except Exception:
+    pypdf = None
+
+URL = re.sub(r"revision_api\.php.*$", "captador_api.php", os.environ.get("API_URL", "").strip())
+CLAVE = os.environ.get("API_CLAVE", "").strip()
+GEMINI = os.environ.get("CAPTA_GEMINI_API_KEY", "").strip()
+GROQ = os.environ.get("CAPTA_GROQ_API_KEY", "").strip()
+MODO = os.environ.get("MODO", "web")
+MINUTOS = float(os.environ.get("MINUTOS", "25"))
+HILOS = int(os.environ.get("HILOS", "24"))
+LOTE = int(os.environ.get("LOTE", "150" if MODO == "web" else "60"))
+UA = "EspanaBares/1.0 (+https://www.xn--espaabares-w9a.es; info@xn--espaabares-w9a.es)"
+SIN_VERIFICAR = ssl.create_default_context()
+SIN_VERIFICAR.check_hostname = False
+SIN_VERIFICAR.verify_mode = ssl.CERT_NONE
+socket.setdefaulttimeout(12)
+
+agente.GROQ_KEY = GROQ
+agente.BUSCADORES_IA = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"] if GROQ else []
+CUENTA = collections.Counter()
+PUERTA_IA = threading.Semaphore(1)
+GEMINI_MODELOS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+GEMINI_FUERA = set()
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def api(datos):
+    cod, txt = agente.http(URL, dict(datos, modo=MODO), {"X-Revision-Clave": CLAVE}, timeout=150)
+    try:
+        return cod, json.loads(txt)
+    except Exception:
+        return cod, {"error": txt[:120]}
+
+
+# ─────────────────────────────── red ───────────────────────────────
+
+def bajar(url, maximo=1_500_000):
+    """(dirección final, tipo, bytes) o ('', '', b'')."""
+    for ctx in (None, SIN_VERIFICAR):
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "es-ES,es;q=0.9"})
+        try:
+            with urllib.request.urlopen(req, timeout=12, context=ctx) as r:
+                return r.geturl(), (r.headers.get("Content-Type") or "").lower(), r.read(maximo)
+        except urllib.error.URLError as e:
+            if ctx is None and isinstance(getattr(e, "reason", None), ssl.SSLError):
+                continue
+            return "", "", b""
+        except Exception:
+            return "", "", b""
+    return "", "", b""
+
+
+def texto_de_bytes(b, tipo):
+    m = re.search(r"charset=([\w-]+)", tipo) or re.search(rb"charset=[\"']?\s*([\w-]+)", b[:3000])
+    c = m.group(1) if m else "utf-8"
+    c = c.decode("ascii", "ignore") if isinstance(c, bytes) else c
+    try:
+        return b.decode(c, "replace")
+    except LookupError:
+        return b.decode("utf-8", "replace")
+
+
+def robots(base):
+    rp = urllib.robotparser.RobotFileParser()
+    u, t, b = bajar(base + "/robots.txt", 200_000)
+    rp.parse(b.decode("utf-8", "replace").splitlines() if u and b and b.lstrip()[:1] != b"<" else [])
+    return rp
+
+
+def llano_html(h):
+    h = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", h)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"(?s)<[^>]+>", " ", h))).strip()
+
+
+def host(u):
+    return re.sub(r"^www\d?\.", "", urllib.parse.urlparse(u).netloc.lower())
+
+
+# ─────────────────────────────── qué hay en una página ───────────────────────────────
+
+CORREO = re.compile(r"[a-z0-9][a-z0-9._%+-]{0,60}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,12}", re.I)
+TEL = re.compile(r"(?<!\d)(?:\+34|0034)?[\s.\-]?([6789]\d{2}[\s.\-]?\d{2,3}[\s.\-]?\d{2,3}[\s.\-]?\d{0,3})(?!\d)")
+
+
+def correos_de(h):
+    out = []
+    for m in re.finditer(r'data-cfemail="([0-9a-f]+)"', h):
+        x = bytes.fromhex(m.group(1)) if len(m.group(1)) % 2 == 0 else b""
+        if x:
+            out.append("".join(chr(c ^ x[0]) for c in x[1:]))
+    limpio = html.unescape(urllib.parse.unquote(h))
+    limpio = re.sub(r"\s*(?:\[at\]|\(at\)|\[arroba\]|\(arroba\))\s*", "@", limpio, flags=re.I)
+    out += CORREO.findall(limpio)
+    return [c.lower() for c in dict.fromkeys(out) if not re.search(r"\.(png|jpe?g|gif|webp|svg|css|js)$|sentry|wixpress|example|mysite|^tu@|email\.com$|@\dx|domain\.", c, re.I)]
+
+
+def telefonos_de(h):
+    t = [re.sub(r"\D", "", x)[-9:] for x in re.findall(r"tel:([+\d\s().%-]{9,24})", h)]
+    t += [re.sub(r"\D", "", x) for x in TEL.findall(llano_html(h))]
+    return list(dict.fromkeys(x for x in t if re.fullmatch(r"[6-9]\d{8}", x)))
+
+
+def jsonld(h):
+    out = []
+
+    def anda(x):
+        if isinstance(x, dict):
+            out.append(x)
+            for v in x.values():
+                anda(v)
+        elif isinstance(x, list):
+            for v in x:
+                anda(v)
+    for m in re.finditer(r"(?is)<script[^>]+ld\+json[^>]*>(.*?)</script>", h):
+        try:
+            anda(json.loads(html.unescape(m.group(1)).strip()))
+        except Exception:
+            pass
+    return out
+
+
+def punto_de(h, nodos):
+    for n in nodos:
+        g = n.get("geo") if isinstance(n.get("geo"), dict) else n
+        try:
+            a, o = float(g.get("latitude")), float(g.get("longitude"))
+            if 27 < a < 44.5 and -18.5 < o < 4.6:
+                return round(a, 6), round(o, 6)
+        except Exception:
+            pass
+    p = set(re.findall(r"google\.[a-z.]+/maps/embed\?pb=[^\"']*?!2d(-?\d+\.\d+)!3d(-?\d+\.\d+)", h))
+    if len(p) == 1:
+        o, a = map(float, p.pop())
+        if 27 < a < 44.5 and -18.5 < o < 4.6:
+            return round(a, 6), round(o, 6)
+    return None
+
+
+# ─────────────────────────────── precio ───────────────────────────────
+
+EURO = re.compile(r"(?<![\d.,])(\d{1,3})(?:[.,](\d{1,2}))?\s*(?:€|eur\b|euros?\b)|€\s*(\d{1,3})(?:[.,](\d{1,2}))?(?![\d.,])", re.I)
+SUELTO = re.compile(r"(?<![\d.,/:€-])(\d{1,2})[.,](\d{2})(?![\d.,/:%h])")
+VINO = re.compile(r"\b(d\.?o\.?c?a?\b|rioja|ribera del duero|albari[ñn]o|verdejo|rueda|crianza|reserva|cava|champagne|botella|tempranillo|chardonnay|penedes|godello|ml\b|cl\b)", re.I)
+
+
+def precios_de(t):
+    """Los precios de plato de una carta. Fuera los vinos y las botellas: subirían la cuenta."""
+    v = []
+    for m in EURO.finditer(t):
+        e, c = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        if not VINO.search(t[max(0, m.start() - 45):m.start()]):
+            v.append(int(e) + float("0." + (c or "0")))
+    if len(v) < 8:
+        v = [int(m.group(1)) + int(m.group(2)) / 100 for m in SUELTO.finditer(t) if not VINO.search(t[max(0, m.start() - 45):m.start()])]
+    return [x for x in v if 1 <= x <= 60]
+
+
+def tramo(x):
+    """Índice de preciosMedios(): 1 «10-20», 2 «20-30», 3 «30-45», 4 «45-60», 5 «más de 60». 0 = no se guarda («menos de 10» no existe como dato)."""
+    return 0 if x < 10 else 1 if x <= 20 else 2 if x <= 30 else 3 if x <= 45 else 4 if x <= 60 else 5
+
+
+def precio_de_carta(v):
+    """Lo que gasta una persona: un plato principal, media cosa para compartir y la bebida."""
+    if len(v) < 10 or len(set(v)) < 5:
+        return 0, ""
+    principales = [x for x in v if x >= 8]
+    if len(principales) >= 6:
+        compartir = [x for x in v if 4 <= x < 16] or principales
+        t = statistics.median(principales) + statistics.median(compartir) / 2 + 3
+    else:  # bares y cafeterías: dos cosas y la bebida
+        platos = [x for x in v if x >= 2.5]
+        if len(platos) < 8:
+            return 0, ""
+        t = 2 * statistics.median(platos) + 2.5
+    return tramo(t), "carta: {} precios, unos {:.0f} € por persona".format(len(v), t)
+
+
+def precio_dicho(t, nodos):
+    """Lo que el propio local declara: «precio medio 25 €» o un rango con cifras en sus datos."""
+    m = re.search(r"precio medio[^\d€]{0,40}(\d{1,3})(?:[.,]\d+)?\s*(?:€|euros)", t, re.I)
+    if m:
+        return tramo(float(m.group(1))), "su web dice: precio medio " + m.group(1) + " €"
+    for n in nodos:
+        r = str(n.get("priceRange") or "")
+        c = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:[.,]\d+)?", r)]
+        if c and len(c) <= 2 and 3 <= c[0] and c[-1] <= 150 and "$" not in r:
+            x = sum(c) / len(c)
+            return tramo(x), "su web declara " + r[:30]
+    return 0, ""
+
+
+def carta_con_ia(datos, tipo):
+    """Una carta que es una foto o un PDF sin texto: Gemini solo copia los precios; la cuenta se hace aquí."""
+    if not GEMINI or len(datos) > 6_000_000:
+        return []
+    with PUERTA_IA:
+        for mod in GEMINI_MODELOS:
+            if mod in GEMINI_FUERA:
+                continue
+            cuerpo = {"contents": [{"role": "user", "parts": [
+                {"inline_data": {"mime_type": tipo, "data": base64.b64encode(datos).decode()}},
+                {"text": "Es la carta de un local de hostelería. Devuelve SOLO un JSON {\"platos\": [números]} con los precios en euros de la comida "
+                         "(no bebidas ni vinos), tal como aparecen. Si no es una carta o no se leen precios, {\"platos\": []}. No inventes ninguno."}]}],
+                "generationConfig": {"temperature": 0, "maxOutputTokens": 4096, "responseMimeType": "application/json"}}
+            cod, txt = agente.http("https://generativelanguage.googleapis.com/v1beta/models/" + mod + ":generateContent", cuerpo, {"x-goog-api-key": GEMINI}, timeout=90)
+            if cod == 429:
+                GEMINI_FUERA.add(mod)
+                log("   cupo agotado: gemini", mod)
+                continue
+            if cod != 200:
+                CUENTA["ia_error"] += 1
+                continue
+            time.sleep(4)
+            try:
+                t = "".join(p.get("text", "") for p in json.loads(txt)["candidates"][0]["content"]["parts"])
+                CUENTA["cartas_con_ia"] += 1
+                return [float(x) for x in (agente.json_de(t) or {}).get("platos", []) if 1 <= float(x) <= 60]
+            except Exception:
+                return []
+    return []
+
+
+def texto_pdf(b):
+    if not pypdf:
+        return ""
+    try:
+        return re.sub(r"\s+", " ", " ".join((p.extract_text() or "") for p in pypdf.PdfReader(io.BytesIO(b)).pages[:12]))
+    except Exception:
+        return ""
+
+
+# ─────────────────────────────── leer la web de un local ───────────────────────────────
+
+CARTA = re.compile(r"\b(carta|cartas|menus?|men[uú]|men[uú]s|food|platos|tapas|speisekarte|raciones|pizzas|nuestra-carta)\b", re.I)
+NO_CARTA = re.compile(r"(vino|wine|bodega|boda|evento|grupo|navidad|regalo|infantil|celebraci|bebida|drinks|cocktail|postre|login|carrito|tripadvisor|facebook|instagram)", re.I)
+CONTACTO = re.compile(r"(contact|aviso-?legal|legal|privacidad|donde|localizaci|ubicaci|kontakt)", re.I)
+
+
+def enlaces(h, base):
+    out = []
+    for m in re.finditer(r"(?is)<a\b[^>]*href\s*=\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", h):
+        try:
+            u = urllib.parse.urljoin(base, html.unescape(m.group(1).strip()))
+        except ValueError:
+            continue
+        if u.startswith("http"):
+            out.append((u.split("#")[0], llano_html(m.group(2))[:80]))
+    return list(dict.fromkeys(out))
+
+
+def leer_local(f, web, portada=None):
+    """Lee portada, carta y contacto. Devuelve lo encontrado, o None si la web no se abre o no quiere robots."""
+    if not re.match(r"https?://", web, re.I):
+        web = "https://" + web
+    fin, tipo, b = portada or bajar(web)
+    if not fin and web.startswith("https://"):
+        web = "http://" + web[8:]
+        fin, tipo, b = bajar(web)
+    if not fin or "html" not in tipo or len(b) < 300:
+        return None
+    base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(fin))
+    rp = robots(base)
+    if not rp.can_fetch(UA, fin):
+        return None
+    h = texto_de_bytes(b, tipo)
+    paginas = {fin: h}
+    en = enlaces(h, fin)
+    mio = host(fin)
+    cartas = [u for u, t in en if (CARTA.search(t) or CARTA.search(urllib.parse.unquote(urllib.parse.urlparse(u).path).replace("_", " ").replace("-", " "))) and not NO_CARTA.search(u + " " + t)]
+    cartas = [u for u in dict.fromkeys(cartas) if u.rstrip("/") != fin.rstrip("/")][:3]
+    contactos = [u for u, t in en if host(u) == mio and CONTACTO.search(u + " " + t)][:2]
+    precios, visto, fuente = precios_de(llano_html(h)), [], fin
+    escaneadas = []
+    for u in cartas + contactos:
+        if host(u) == mio and not rp.can_fetch(UA, u):
+            continue
+        if host(u) != mio and not re.search(r"\.pdf(\?|$)", u, re.I):
+            continue
+        fu, t, bb = bajar(u, 8_000_000)
+        if not fu:
+            continue
+        if "pdf" in t or bb[:4] == b"%PDF":
+            x = texto_pdf(bb)
+            v = precios_de(x)
+            if len(v) >= 10:
+                if len(v) > len(precios):
+                    precios, fuente = v, u
+            elif len(x) < 300:
+                escaneadas.append((bb, "application/pdf", u))
+        elif "html" in t:
+            hh = texto_de_bytes(bb, t)
+            paginas[fu] = hh
+            if u in cartas:
+                v = precios_de(llano_html(hh))
+                if len(v) > len(precios):
+                    precios, fuente = v, u
+                if len(v) < 10:
+                    for im in re.findall(r"(?i)(?:src|href)=[\"']([^\"']+\.(?:jpe?g|png|webp))[\"']", hh):
+                        if re.search(r"(carta|menu)", im, re.I) and not NO_CARTA.search(im):
+                            escaneadas.append((None, "", urllib.parse.urljoin(fu, html.unescape(im))))
+                            break
+    todo = "\n".join(paginas.values())
+    nodos = jsonld(todo)
+    plano = " ".join(llano_html(x) for x in paginas.values())
+    r = {"correos": correos_de(todo)[:12]}
+    for red in ("instagram", "facebook"):
+        us = [u for u in re.findall(r"https?://(?:[a-z0-9-]+\.)*" + red + r"\.com/[^\s\"'<>\\]+", html.unescape(todo)) if not re.search(r"/(p|reel|share|sharer|plugins|tr|explore|dialog)[/.?]", u)]
+        if us:
+            r[red] = collections.Counter(u.split("?")[0].rstrip("/") for u in us).most_common(1)[0][0]
+    tels = telefonos_de(todo)
+    unico = len(tels) <= 2
+    if unico and tels and not f.get("telefonos"):
+        r["telefono"] = tels[0]
+    if unico:
+        p = punto_de(todo, nodos)
+        if p:
+            r["lat"], r["lon"] = p
+    if f.get("sin_precio"):
+        pr, por = precio_dicho(plano, nodos)
+        if not pr:
+            pr, por = precio_de_carta(precios)
+            if pr:
+                por += " · " + fuente
+        if not pr and escaneadas and GEMINI and len(GEMINI_FUERA) < len(GEMINI_MODELOS):
+            bb, t, u = escaneadas[0]
+            if bb is None:
+                _, t, bb = bajar(u, 5_000_000)
+            if bb and ("pdf" in t or "image" in t):
+                pr, por = precio_de_carta(carta_con_ia(bb, t.split(";")[0]))
+                if pr:
+                    por += " · " + u
+        if pr:
+            r["precio"], r["fuente"] = pr, por[:250]
+    return r
+
+
+# ─────────────────────────────── encontrar la web de un local ───────────────────────────────
+
+VACIAS = {"bar", "bares", "restaurante", "restaurant", "cafeteria", "cafe", "pub", "taberna", "meson", "cerveceria", "pizzeria", "tapas", "grill",
+          "el", "la", "los", "las", "de", "del", "y", "the", "can", "casa", "sa", "es", "ses", "les", "els", "burger", "club", "beach", "hotel"}
+
+
+def palabras(f):
+    sitio = set((agente._llano(f.get("ciudad") or "") + " " + agente._llano(f.get("provincia") or "")).split())
+    p = [w for w in agente._llano(f["nombre"]).split() if len(w) >= 3 and w not in VACIAS and w not in sitio]
+    return p or [w for w in agente._llano(f["nombre"]).split() if len(w) >= 3]
+
+
+def es_suya(f, u, h):
+    """¿Es la web de ESTE local? Su teléfono dentro y el nombre en el dominio o el título; o todo el nombre con su calle o su código postal."""
+    pal = palabras(f)
+    if not pal:
+        return False
+    t = re.search(r"(?is)<title[^>]*>(.*?)</title>", h)
+    titulo = " " + agente._llano(html.unescape(t.group(1)) if t else "") + " "
+    dom = re.sub(r"[^a-z0-9]", "", host(u).rsplit(".", 1)[0])
+    txt = llano_html(h)
+    if len({m.group(0).lower() for m in agente.HOSTELERIA.finditer(txt)}) < 1:
+        return False
+    en_nombre = any(w in dom or " " + w + " " in titulo for w in pal)
+    if not en_nombre:
+        return False
+    # Una página interior de un dominio que no lleva su nombre es la ficha de una guía, no su web.
+    if not any(w in dom for w in pal) and urllib.parse.urlparse(u).path.strip("/"):
+        return False
+    if agente.mismo_local(f, {"x": h}):
+        return True
+    ll = " " + agente._llano(txt) + " "
+    return all(" " + w + " " in ll or w in dom for w in pal) and agente.es_de_este_local(dict(f, telefonos=[]), txt)
+
+
+def resuelve(dom):
+    try:
+        socket.getaddrinfo(dom, 443, proto=socket.IPPROTO_TCP)
+        return True
+    except Exception:
+        return False
+
+
+def buscar_web(f, fin, con_buscador):
+    for d in f.get("dominios", []):
+        if not resuelve(d):
+            continue
+        for esq in ("https://", "http://"):
+            u, t, b = bajar(esq + d)
+            if u and "html" in t:
+                if not agente.FUERA.search(u) and es_suya(f, u, texto_de_bytes(b, t)):
+                    CUENTA["web_por_dominio"] += 1
+                    return u, (u, t, b)
+                break
+    if not con_buscador or time.time() > fin:
+        return "", None
+    with PUERTA_BUSCA:
+        if time.time() > fin:
+            return "", None
+        motor, urls, fiable = agente.buscar(" ".join((f["nombre"], f["ciudad"], "restaurante" if len(palabras(f)) < 2 else "")).strip())
+        if not urls and not fiable and GROQ:
+            urls, _, _ = agente.buscar_ia(f)
+            motor = "groq"
+        if not urls and not fiable:
+            CUENTA["buscadores_cortados"] += 1
+            return None, None
+    CUENTA["busquedas_" + (motor or "sin_nada")] += 1
+    for u in urls[:8]:
+        if PLATAFORMA.search(host(u)):
+            continue
+        raiz = "{0.scheme}://{0.netloc}/".format(urllib.parse.urlparse(u))
+        for x in dict.fromkeys((raiz, u)):
+            g, t, b = bajar(x)
+            if g and "html" in t and es_suya(f, g, texto_de_bytes(b, t)):
+                CUENTA["web_por_buscador"] += 1
+                return raiz if x == raiz else u, (g, t, b)
+    return "", None
+
+
+PUERTA_BUSCA = threading.Semaphore(1)
+PLATAFORMA = re.compile(r"(tripadvisor|thefork|eltenedor|facebook|instagram|restaurantguru|paginasamarillas|yelp|foursquare|guiarepsol|michelin|minube|"
+                        r"booking|glovo|justeat|just-eat|ubereats|deliveroo|infobel|einforma|axesor|empresite|cylex|11870|qdq|tiktok|twitter|x\.com|youtube|"
+                        r"wikipedia|sluurpy|menulist|carta\.menu|restaurantes\.com|atrapalo|milanuncios|idealista|linkedin|pinterest|waze|mapcarta|gastroranking|"
+                        r"kayak|trivago|expedia|vymaps|top-rated|wanderlog|falstaff|opentable|covermanager|degustam|salir\.com|guiadelocio|hosteltur|eleconomista)", re.I)
+
+
+def procesar(f, fin):
+    try:
+        if MODO == "web":
+            r = leer_local(f, f["web"])
+        else:
+            buscable = bool(f.get("telefonos")) and f["n"] < int(os.environ.get("BUSQUEDAS", "40"))
+            web, portada = buscar_web(f, fin, buscable)
+            if web is None:
+                return {"id": f["id"], "estado": "libera"}
+            if not web:
+                return {"id": f["id"], "estado": "nada"}
+            r = leer_local(f, web, portada)
+            if r is None:
+                r = {}
+            r["web"] = web
+        if r is None:
+            h = urllib.parse.urlparse(f["web"] if "//" in f["web"] else "//" + f["web"]).hostname or ""
+            return {"id": f["id"], "estado": "caida" if resuelve(h) or not resuelve("www.google.com") else "muerta"}
+        return dict(r, id=f["id"], estado="hecha")
+    except Exception as e:
+        CUENTA["fallo_" + type(e).__name__] += 1
+        return {"id": f["id"], "estado": "nada"}
+
+
+def main():
+    if not URL or not CLAVE:
+        log("Faltan los secretos API_URL y API_CLAVE")
+        sys.exit(1)
+    log("Modo:", MODO, "· lectura de cartas en foto:", "sí" if GEMINI else "no", "· búsqueda de Groq:", "sí" if GROQ else "no", "· PDF:", "sí" if pypdf else "no")
+    fin = time.time() + MINUTOS * 60
+    total, puso, n = 0, collections.Counter(), 0
+    while time.time() < fin - 60:
+        cod, r = api({"accion": "lote", "n": LOTE})
+        if cod != 200:
+            log("El servidor no da lote:", cod, str(r.get("error", ""))[:80])
+            break
+        fichas = r.get("fichas") or []
+        if not fichas:
+            log("No quedan fichas en este modo.")
+            break
+        ex = cf.ThreadPoolExecutor(HILOS)
+        for i, f in enumerate(fichas):
+            f["n"] = n + i
+        n += len(fichas)
+        fut = {ex.submit(procesar, f, fin): f["id"] for f in fichas}
+        items, hechas = [], set()
+        try:
+            for x in cf.as_completed(fut, timeout=max(60, min(420, fin + 120 - time.time()))):
+                items.append(x.result())
+                hechas.add(fut[x])
+        except cf.TimeoutError:
+            pass
+        for i in fut.values():
+            if i not in hechas:
+                items.append({"id": i, "estado": "caida"})
+        ex.shutdown(wait=False, cancel_futures=True)
+        cod, r = api({"accion": "resultados", "items": items})
+        if cod != 200:
+            log("No se ha podido entregar:", cod, str(r.get("error", ""))[:80])
+            time.sleep(20)
+            cod, r = api({"accion": "resultados", "items": items})
+        total += len(items)
+        puso.update(r.get("puso") or {})
+        e = collections.Counter(x["estado"] for x in items)
+        log("Lote de {}: {} · rellenado {}".format(len(items), dict(e), r.get("puso")))
+    log("TOTAL fichas miradas:", total, "· rellenado:", dict(puso), "·", dict(CUENTA))
+    sys.stdout.flush()
+    os._exit(0)  # no esperar a hilos colgados en una web que no contesta
+
+
+if __name__ == "__main__":
+    main()
