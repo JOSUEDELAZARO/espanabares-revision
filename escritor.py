@@ -45,8 +45,8 @@ REGLAS
 - Con tus palabras: no copies frases de la web ni las retoques. Quien escribe es un directorio que habla del local en tercera persona: prohibido «nosotros», «nuestro», «ofrecemos», «contamos con», «te esperamos», «descubre», «ven a».
 - NO INVENTES nada. Si un dato no está en los datos ni en la web, no se pone.
 - Di lo concreto de ESE local: platos con su nombre, productos, forma de cocinar, cómo es el sitio, origen, barrio, para qué sirve. Un texto que valdría para otro local no vale.
-- Prohibidas las frases hechas y la publicidad («lugar ideal», «experiencia única», «delicioso», «inigualable», «para todos los gustos»), las opiniones de clientes, puntuaciones y premios que no diga su web.
-- No pongas teléfonos, correos, direcciones web, precios, horarios, ofertas, fechas ni vacantes: ya salen en la ficha o caducan.
+- Prohibidas las frases hechas y la publicidad («lugar ideal», «experiencia única», «delicioso», «inigualable», «para todos los gustos», «experiencia gastronómica», «lugar perfecto», «paladar», «para disfrutar», «en el corazón de»), las opiniones de clientes, puntuaciones y premios que no diga su web.
+- No pongas teléfonos, correos, direcciones web, precios, horarios, ofertas, fechas, vacantes ni el nombre de artistas o actuaciones de la programación: ya salen en la ficha o caducan.
 - Nada de muertes, herencias, traspasos, pleitos ni vida privada.
 - No llames «bar» a lo que no lo es: usa su tipo. Castellano de España, con todas las tildes.
 - «es»: entre 350 y 800 caracteres, en uno o dos párrafos (sepáralos con \\n\\n). «en» y «de»: la misma información en inglés y en alemán naturales; los nombres de los platos españoles se dejan y, si hace falta, se explican.
