@@ -141,8 +141,15 @@ MOTORES = [
 CORTADOS = {}  # motor -> hora hasta la que no se usa
 
 
+class BuscadorCortado(Exception):
+    """Los buscadores no contestan: no es lo mismo que «no hay nada en internet»."""
+
+
 def buscar(q):
-    """Prueba los buscadores por turno. Devuelve (motor, [urls])."""
+    """Prueba los buscadores por turno. Devuelve (motor, [urls], fiable). «fiable» dice si Brave o DuckDuckGo han
+    contestado de verdad: sin eso, una lista vacía solo significa que nos han cortado (Bing y Mojeek responden 200
+    con una página de captcha)."""
+    fiable = False
     for nombre, hacer in MOTORES:
         if CORTADOS.get(nombre, 0) > time.time():
             continue
@@ -154,9 +161,19 @@ def buscar(q):
             continue
         res = _filtrar(_enlaces(h))
         if res:
-            time.sleep(2)
-            return nombre, res
-    return "", []
+            time.sleep(8)  # sin prisa: a ráfagas nos cortan
+            return nombre, res, True
+        if nombre in ("brave", "duckduckgo"):
+            fiable = True
+    return "", [], fiable
+
+
+def esperar_buscador(fin):
+    """Duerme hasta que vuelva el primer buscador (o hasta que se acabe la vuelta)."""
+    vuelve = min(CORTADOS.get(n, 0) for n in ("brave", "duckduckgo"))
+    seg = max(20, min(vuelve, fin) - time.time())
+    log("   buscadores cortados: espero {} s".format(int(seg)))
+    time.sleep(seg)
 
 
 # ─────────────────────────────── lectura de páginas ───────────────────────────────
@@ -297,9 +314,11 @@ GRAVES = ("no es hosteleria", "no es hostelería", "cerrada definitivamente")
 
 def procesar(f):
     q = " ".join(x for x in (f["nombre"], f["ciudad"], f["provincia"]) if x)
-    motor, busca = buscar(q)
+    motor, busca, fiable = buscar(q)
     busca = [u for u in busca if u not in f["urls"]]
     todas = f["urls"] + busca
+    if not todas and not fiable:
+        raise BuscadorCortado()  # se libera sin gastar intento
     if not todas:
         api({"accion": "resultado", "id": f["id"], "estado": "sin_fuentes", "nota": "ni páginas en la ficha ni resultados en los buscadores"})
         return "sin_fuentes"
@@ -348,12 +367,18 @@ def main():
         if not fichas:
             log("No quedan fichas pendientes.")
             break
+        cortadas = 0
         for f in fichas:
             if time.time() >= fin or not disponibles():
                 api({"accion": "resultado", "id": f["id"], "estado": "libera"})
                 continue
             try:
                 r = procesar(f)
+            except BuscadorCortado:
+                api({"accion": "resultado", "id": f["id"], "estado": "libera"})
+                log("#{} vuelve a la cola: sin web y sin buscador".format(f["id"]))
+                cortadas += 1
+                continue
             except Exception as e:
                 r = None
                 log("#{} fallo inesperado {}".format(f["id"], type(e).__name__))
@@ -363,6 +388,8 @@ def main():
             else:
                 hechas += 1
                 log("#{} {}".format(f["id"], r))
+        if cortadas == len(fichas) and time.time() < fin:
+            esperar_buscador(fin)
     log("Fichas tratadas en esta vuelta:", hechas, "· cupos agotados:", ", ".join(p + " " + m for p, m in AGOTADOS) or "ninguno")
 
 
