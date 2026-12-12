@@ -25,7 +25,7 @@ DE_AQUI = {
     r"botanas?": "aperitivo", r"cocktails?|cocteles|coctel": "cóctel, cócteles", r"cocktelería|cocteleria": "coctelería", r"delivery": "servicio a domicilio",
     r"to go|take ?-?away": "para llevar", r"indoor": "interior", r"outdoor": "exterior", r"food ?truck": "gastroneta o «food truck» si es su nombre",
     r"durazno[s]?": "melocotón", r"frijol(es)?": "alubia, judía", r"maní": "cacahuete", r"refacciones": "reformas", r"acá": "aquí", r"ustedes": "(no tratar al lector)",
-    r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"picadas": "para picar",
+    r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"smoothies?": "batido", r"toppings?": "ingredientes para añadir", r"after ?works?": "copa después del trabajo", r"snacks?": "aperitivo, picoteo", r"parking": "aparcamiento", r"chef ejecutivo": "jefe de cocina", r"picadas": "para picar",
 }
 
 CON_VERBO = re.compile(r"(?i)\b(es|son|está|están|fue|va|da|dan|abre|abrió|hay|lleva|llevan|nació|nace|vive|sirven?|ofrecen?|reúnen?|unen?|tienen?|hacen?|ocupan?|"
@@ -84,10 +84,18 @@ def avisos(texto, idioma, fuente=""):
          for t, _, _, msg, s, d in _mirar(texto, idioma, fuente)]
     if idioma == "es":
         o += ["«{}» no se dice así en España → {}".format(a, b) for a, b in _fuera(texto)]
-        if not CON_VERBO.search(re.split(r"(?<=[.!?])\s", texto, maxsplit=1)[0]):
+        if sin_verbo(texto):
             o.insert(0, "La primera frase no tiene verbo: conviértela en una oración completa")
     return o[:14]
 
 
+def sin_verbo(texto):
+    """«Es Cactus, restaurante en Es Mercadal.» es un rótulo, no una frase. El «Es» de los nombres mallorquines no cuenta como verbo."""
+    primera = re.split(r"(?<=[.!?])\s", (texto or "").strip(), maxsplit=1)[0]
+    primera = re.sub(r"(?<!\w)Es (?=[A-ZÁÉÍÓÚÑ])", "", primera)
+    # «de cocina mediterránea», «una parte», «la firma»: ahí son nombres, no verbos
+    return not CON_VERBO.search(re.sub(r"(?i)\b(de|la|su|una|con|y|en|gran|alta|buena) (cocina|cuenta|firma|forma|parte|mira|asa|vive|lleva)\b", "", primera))
+
+
 def faltas(texto, fuente=""):
-    return ["{} ({})".format(t, r) for t, _, r, _, _, d in _mirar(texto, "es", fuente) if not d] + ["{} (léxico)".format(a) for a, _ in _fuera(texto)]
+    return ["{} ({})".format(t, r) for t, _, r, _, _, d in _mirar(texto, "es", fuente) if not d] + ["{} (léxico)".format(a) for a, _ in _fuera(texto)] + (["primera frase sin verbo"] if sin_verbo(texto) else [])
