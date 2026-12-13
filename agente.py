@@ -27,6 +27,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import lengua
+
 API_URL = os.environ.get("API_URL", "").strip()
 API_CLAVE = os.environ.get("API_CLAVE", "").strip()
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -44,7 +46,7 @@ if GEMINI_KEY:
         if m.strip():
             CADENA.append(("gemini", m.strip()))
 if GROQ_KEY:
-    for m in os.environ.get("GROQ_MODELOS", "openai/gpt-oss-120b,qwen/qwen3.8-27b").split(","):
+    for m in os.environ.get("GROQ_MODELOS", "qwen/qwen3.8-27b,openai/gpt-oss-120b").split(","):
         if m.strip():
             CADENA.append(("groq", m.strip()))
 if CEREBRAS_KEY:
@@ -53,7 +55,13 @@ if CEREBRAS_KEY:
             CADENA.append(("cerebras", m.strip()))
 
 # Modelos de Groq que traen buscador propio. El 20b primero: no gasta el cupo del 120b, que hace falta para leer.
-BUSCADORES_IA = [m.strip() for m in os.environ.get("GROQ_BUSCADORES", "openai/gpt-oss-20b,openai/gpt-oss-120b").split(",") if m.strip()] if GROQ_KEY else []
+BUSCADORES_IA = [m.strip() for m in os.environ.get("GROQ_BUSCADORES", "openai/gpt-oss-20b").split(",") if m.strip()] if GROQ_KEY else []
+
+# Reparto del 13/12/2026: el 120b de Groq es del escritor, aquí solo confirma bajas. Los modelos pequeños corrigen datos, no escriben textos.
+SOLO_CONFIRMA = {("groq", "openai/gpt-oss-120b")}
+ESCRIBEN = ("gemini",)
+TEXTOS = ("Texto ES", "Texto EN", "Texto DE")
+CORRECTOR = False  # lo pone main() si LanguageTool arranca
 
 AGOTADOS = set()  # (proveedor, modelo) que han dicho «se acabó el cupo» en esta ejecución
 
@@ -321,9 +329,45 @@ def disponibles(excepto=None):
     return [(p, m) for p, m in CADENA if (p, m) not in AGOTADOS and p != excepto]
 
 
+def lectoras():
+    return [k for k in disponibles() if k not in SOLO_CONFIRMA]
+
+
+def cuidar_textos(prov, modelo, f, j, textos):
+    """Un texto solo se entrega si lo escribe una IA buena y pasa el corrector. Si no, se quitan los tres idiomas: el servidor deja
+    los que había y el escritor los hará. Devuelve qué ha pasado, para el registro."""
+    if not any(str(j.get(k) or "").strip() for k in TEXTOS):
+        return "sin texto"
+    que = "texto ok"
+    if prov not in ESCRIBEN or not CORRECTOR:
+        que = "texto no entregado"
+    else:
+        fuente = " ".join(list(textos.values()) + [f["nombre"], f.get("direccion", ""), f["ciudad"], f["provincia"], str(j.get("Nombre", "")), str(j.get("Dirección", ""))])
+        try:
+            if lengua.faltas(str(j.get("Texto ES") or ""), fuente):
+                t = {"id": 1, "es": str(j.get("Texto ES") or ""), "en": str(j.get("Texto EN") or ""), "de": str(j.get("Texto DE") or "")}
+                t["avisos"] = {k: lengua.avisos(t[k], k, fuente) for k in ("es", "en", "de") if t[k]}
+                r, _ = preguntar(prov, modelo, lengua.CORRECTOR.format(n=1, textos=json.dumps([t], ensure_ascii=False)), [])
+                b = ((json_de(r) or {}).get("fichas") or [{}])[0]
+                if len(str(b.get("es") or "")) >= 0.6 * len(t["es"]) and not lengua.faltas(str(b["es"]), fuente):
+                    j.update({"Texto ES": b["es"], "Texto EN": b.get("en") or t["en"], "Texto DE": b.get("de") or t["de"]})
+                    que = "texto corregido"
+                else:
+                    que = "texto con faltas, no entregado"
+        except Cupo:
+            AGOTADOS.add((prov, modelo))
+            que = "texto sin corregir, no entregado"
+        except Exception as e:
+            que = "texto no entregado (" + type(e).__name__ + ")"
+    if "no entregado" in que:
+        for k in TEXTOS:
+            j.pop(k, None)
+    return que
+
+
 def responder(prompt_base, fuentes_corto, fuentes_largo, urls, excepto=None):
     """Recorre la cadena hasta que una IA devuelve un JSON. Devuelve (prov, modelo, texto, json, leidas) o None."""
-    for prov, modelo in disponibles(excepto):
+    for prov, modelo in (disponibles(excepto) if excepto else lectoras()):
         bloque = fuentes_largo if prov == "gemini" else fuentes_corto
         try:
             texto, leidas = preguntar(prov, modelo, prompt_base.replace("{{FUENTES}}", bloque), urls)
@@ -471,8 +515,8 @@ def procesar(f):
     prov, modelo, texto, j, leidas = r
     leidas = list(dict.fromkeys(leidas + list(textos.keys())))
     quitadas = quitar_ajenas(f, j, textos)
-    if quitadas:
-        texto = json.dumps(j, ensure_ascii=False)
+    que = cuidar_textos(prov, modelo, f, j, textos)
+    texto = json.dumps(j, ensure_ascii=False)
     datos = {"accion": "resultado", "id": f["id"], "estado": "hecha", "proveedor": prov, "modelo": modelo,
              "texto": texto, "leidas": leidas, "web_ajena": web_ajena(f)}
     rev = str(j.get("Revisión", j.get("Revision", ""))).strip().lower()
@@ -482,7 +526,7 @@ def procesar(f):
             c["mismo_local"] = mismo_local(f, textos)
             datos["confirmacion"] = c
     cod, resp = api(datos)
-    return "{} ({} {}, {}, {}{}{}) -> {}".format(resp.get("estado", cod), prov, modelo, motor or "sin búsqueda", len(leidas),
+    return "{} ({} {}, {}, {}, {}{}{}) -> {}".format(resp.get("estado", cod), prov, modelo, que, motor or "sin búsqueda", len(leidas),
                                                ", {} enlaces sin comprobar fuera".format(quitadas) if quitadas else "",
                                                ", web ajena" if datos["web_ajena"] else "", resp.get("revision", ""))
 
@@ -497,9 +541,12 @@ def main():
     log("IA disponibles:", ", ".join(p + " " + m for p, m in CADENA))
     # Solo la longitud (nunca la clave): la del servidor tiene 64 caracteres hexadecimales
     log("Clave del servidor: {} caracteres{}".format(len(API_CLAVE), "" if re.fullmatch(r"[0-9a-f]{64}", API_CLAVE) else " (NO es una clave válida: revisa el secreto API_CLAVE)"))
+    global CORRECTOR
+    CORRECTOR = lengua.lista()
+    log("Corrector de castellano:", "en marcha" if CORRECTOR else "NO arranca: se corrigen datos, pero no se toca ningún texto")
     fin = time.time() + MINUTOS * 60
     hechas = 0
-    while time.time() < fin and disponibles():
+    while time.time() < fin and lectoras():
         cod, lote = api({"accion": "lote", "n": LOTE})
         if cod != 200:
             log("El servidor no da lote:", cod, str(lote.get("error", ""))[:80])
@@ -510,7 +557,7 @@ def main():
             break
         cortadas = 0
         for f in fichas:
-            if time.time() >= fin or not disponibles():
+            if time.time() >= fin or not lectoras():
                 api({"accion": "resultado", "id": f["id"], "estado": "libera"})
                 continue
             try:

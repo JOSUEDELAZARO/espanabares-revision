@@ -84,6 +84,7 @@ def avisos(texto, idioma, fuente=""):
          for t, _, _, msg, s, d in _mirar(texto, idioma, fuente)]
     if idioma == "es":
         o += ["«{}» no se dice así en España → {}".format(a, b) for a, b in _fuera(texto)]
+        o += ["«{}» suena a opinión de un cliente: quítalo o di el hecho concreto".format(x) for x in opiniones(texto)]
         if sin_verbo(texto):
             o.insert(0, "La primera frase no tiene verbo: conviértela en una oración completa")
     return o[:14]
@@ -97,5 +98,33 @@ def sin_verbo(texto):
     return not CON_VERBO.search(re.sub(r"(?i)\b(de|la|su|una|con|y|en|gran|alta|buena) (cocina|cuenta|firma|forma|parte|mira|asa|vive|lleva)\b", "", primera))
 
 
+# Frases de reseña de cliente: en una ficha parecen una opinión nuestra («la carta es justa y necesaria», 13/12/2026)
+OPINION = re.compile(r"(?i)\b(precios? (son |muy )*(interesantes?|razonables?|buenos)|justa y necesaria|se (cocina|come) (muy )?bien|servicio (diligente|rápido|excelente|impecable)|"
+                     r"fácil de encontrar|relación calidad[- /]precio|(muy )?recomendable|lo recomiend[oa]n?|sin complicaciones|de buena calidad|no defrauda|vale la pena)\b")
+
+
+def opiniones(texto):
+    return [m.group(0) for m in OPINION.finditer(texto or "")]
+
+
 def faltas(texto, fuente=""):
-    return ["{} ({})".format(t, r) for t, _, r, _, _, d in _mirar(texto, "es", fuente) if not d] + ["{} (léxico)".format(a) for a, _ in _fuera(texto)] + (["primera frase sin verbo"] if sin_verbo(texto) else [])
+    return ["{} ({})".format(t, r) for t, _, r, _, _, d in _mirar(texto, "es", fuente) if not d] + ["{} (léxico)".format(a) for a, _ in _fuera(texto)] + (["primera frase sin verbo"] if sin_verbo(texto) else []) + [o + " (opinión)" for o in opiniones(texto)]
+
+
+CORRECTOR = """Eres corrector de textos de un directorio de hostelería de España. Te paso {n} descripciones en castellano («es»), inglés («en») y alemán («de»). Devuélvelas corregidas, listas para publicar.
+
+- Castellano de España impecable, con léxico de aquí (nada de americanismos ni de inglés si hay palabra española) y frases naturales: cambia los gerundios encadenados («ofreciendo», «destacando») por frases normales.
+- «avisos» es lo que ha encontrado un corrector automático en ese texto: arréglalos todos, salvo los que sean nombres propios o de platos.
+- Corrige TODAS las faltas: ortografía, tildes, concordancia («la discotecas»), palabras que no existen («influyencias»), palabras catalanas, gallegas, portuguesas o italianas sueltas dentro del castellano (salvo nombres propios y de platos: «manteiga» es mantequilla, «untáveis» es untables) y artículos mal puestos («la Carrer de Dalt» es «el Carrer de Dalt»).
+- Lee cada frase como la leería un filólogo español y rehaz la que suene traducida, se repita o esté mal construida («su fundadora familia» es «la familia fundadora»; «el menú ofrece menús del día» es «hay menú del día»; «saludable… saludables» en la misma frase).
+- Corrige lo que no tiene sentido (un plato salado entre los postres, frases cortadas) quitándolo si no se puede arreglar.
+- Cambia las muletillas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se basa en», «destacando por», «combina tradición y modernidad») por frases directas y variadas, y quita las frases que no dicen nada («el ambiente es informal y centrado en la comida»).
+- Toda oración lleva verbo: si la primera es un rótulo («Madre Auga, cafetería en Cortegada.»), conviértela en frase.
+- La PRIMERA FRASE se queda diciendo qué es, cómo se llama y en qué población está, en 150 caracteres como mucho.
+- NO añadas ningún dato, plato, cifra ni adjetivo que no esté. No acortes lo que está bien. Conserva los dos párrafos (\\n\\n).
+- «en» y «de» dicen lo mismo que el «es» ya corregido, en inglés y alemán naturales y sin errores de traducción.
+
+TEXTOS
+{textos}
+
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"es":"…","en":"…","de":"…"}}]}}"""

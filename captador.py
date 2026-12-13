@@ -55,10 +55,12 @@ SIN_VERIFICAR.verify_mode = ssl.CERT_NONE
 socket.setdefaulttimeout(12)
 
 agente.GROQ_KEY = GROQ
-agente.BUSCADORES_IA = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"] if GROQ else []
+agente.BUSCADORES_IA = ["openai/gpt-oss-20b"] if GROQ else []   # el 120b es del escritor (reparto del 13/12/2026)
 CUENTA = collections.Counter()
 PUERTA_IA = threading.Semaphore(1)
-GEMINI_MODELOS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+# Gemini se lo queda el escritor: leer cartas en foto agotaba el cupo del día y los textos se quedaban sin escribir (13/12/2026).
+# Para devolvérselo: CAPTA_GEMINI_MODELOS=gemini-3.5-flash-lite en captador.yml
+GEMINI_MODELOS = [m.strip() for m in os.environ.get("CAPTA_GEMINI_MODELOS", "").split(",") if m.strip()]
 GEMINI_FUERA = set()
 
 
@@ -500,7 +502,7 @@ def main():
     if not URL or not CLAVE:
         log("Faltan los secretos API_URL y API_CLAVE")
         sys.exit(1)
-    log("Modo:", MODO, "· lectura de cartas en foto:", "sí" if GEMINI else "no", "· búsqueda de Groq:", "sí" if GROQ else "no", "· PDF:", "sí" if pypdf else "no")
+    log("Modo:", MODO, "· lectura de cartas en foto:", "sí" if GEMINI and GEMINI_MODELOS else "no", "· búsqueda de Groq:", "sí" if GROQ else "no", "· PDF:", "sí" if pypdf else "no")
     fin = time.time() + MINUTOS * 60
     total, puso = 0, collections.Counter()
     buscar = MODO == "busca"  # el primer lote de cada pasada va al buscador; los demás solo prueban el dominio
