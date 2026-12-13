@@ -18,9 +18,24 @@ permissions:
 jobs:
   revisar:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 34
     steps:
       - uses: actions/checkout@v4
+      - name: Corrector guardado
+        id: lt
+        uses: actions/cache@v4
+        with:
+          path: ~/corrector
+          key: languagetool-1
+      - name: Bajar el corrector (solo la primera vez)
+        if: steps.lt.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL --retry 3 -o /tmp/lt.zip https://languagetool.org/download/LanguageTool-stable.zip
+          mkdir -p ~/corrector && unzip -q /tmp/lt.zip -d ~/corrector && rm /tmp/lt.zip
+      - name: Arrancar el corrector
+        run: |
+          cd ~/corrector/LanguageTool-*
+          nohup java -Xmx3g -cp languagetool-server.jar org.languagetool.server.HTTPServer --port 8081 > /tmp/lt.log 2>&1 &
       - name: Agentes de revisión
         run: python3 agente.py
         env:
