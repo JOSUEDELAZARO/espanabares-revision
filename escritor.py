@@ -61,11 +61,11 @@ CASTELLANO DE ESPAÑA, IMPECABLE (es clave)
 - Frases naturales, de persona: sin gerundios encadenados («ofreciendo», «destacando», «permitiendo»), sin pasivas de folleto y sin calcos del inglés.
 
 PARA QUE LO ENCUENTREN (Google y los buscadores con IA)
-- La PRIMERA FRASE es la que enseñan Google y las IA: sola tiene que decir qué es (su tipo o su cocina), cómo se llama y en qué población está, con lo que más lo distingue. Como mucho 150 caracteres, completa, en mayúscula inicial. «Arranque» dice qué rasgo destacar en ella; no es texto para copiar.
+- La PRIMERA FRASE es la que enseñan Google y las IA: sola tiene que decir qué es (su tipo o su cocina), cómo se llama y en qué población está, con lo que más lo distingue. Como mucho 150 caracteres, completa, en mayúscula inicial: si sale más larga, pártela en dos. «Arranque» dice qué rasgo destacar en ella; no es texto para copiar.
 - Usa las palabras con las que la gente busca, si la web las respalda: platos con su nombre, tipo de cocina, barrio o zona, y para qué va la gente (menú del día, terraza, grupos, desayunos, sin gluten, junto a la playa…). Una vez cada cosa: repetir palabras o la población para posicionar está prohibido (la población, dos veces como mucho).
 - Frases que se entiendan sueltas, con sujeto claro y datos comprobables: una IA debe poder citar cualquiera para responder «¿dónde comer tal plato en tal sitio?». Nada de frases vacías que no contesten a nada.
 - Cada local, distinto: cambia el orden, la construcción y lo que se destaca. Nada de muletillas que salen en todas las fichas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se centra en», «combina tradición y…»): di el plato o el detalle directamente, con verbos variados. Si es una cadena, habla de ESTE local (su calle, su zona), no de la marca en general.
-- «es»: entre 400 y 900 caracteres en dos párrafos (sepáralos con \\n\\n): primero qué es y su cocina; después el sitio, el ambiente y los servicios. «en» y «de»: la misma información, escrita como la buscaría un inglés o un alemán que viaja, natural y no palabra por palabra; los nombres de los platos españoles se dejan y, si hace falta, se explican.
+- «es»: entre 400 y 900 caracteres en dos párrafos (sepáralos con \\n\\n): primero qué es y su cocina; después el sitio, el ambiente y los servicios. «en» y «de»: la misma información, escrita como la buscaría un inglés o un alemán que viaja, natural y no palabra por palabra; los nombres de los platos españoles se dejan y, si hace falta, se explican. Las tres versiones, completas y acabadas en punto.
 - «suya»: "si" si la web es de ese local (o de su grupo y habla de él) y es de hostelería; "no" si es de OTRO negocio, está en venta o no tiene que ver. Con "no", deja los textos vacíos.
 - «hay»: "si" si la web da información concreta suficiente; "no" si apenas dice nada. Con "no", deja los textos vacíos.
 
@@ -142,11 +142,11 @@ def cifras_ajenas(texto, f, fuente):
     return [x for x in re.findall(r"\d+", texto) if x not in s]
 
 
-def preguntar(prompt):
-    """(ia, json) o None si ya no queda ninguna."""
+def preguntar(prompt, uno=False):
+    """(ia, json) o None si ninguna contesta. Groq solo entra con un local: su cupo por minuto (8.000) no da para más."""
     for prov, modelo, clave in CADENA:
         k = (prov, modelo, clave)
-        if k in FUERA:
+        if k in FUERA or (prov == "groq" and not uno):
             continue
         for intento in range(3):
             if prov == "gemini":
@@ -156,7 +156,7 @@ def preguntar(prompt):
                                        {"x-goog-api-key": clave}, timeout=180)
             else:
                 cod, txt = agente.http("https://api.groq.com/openai/v1/chat/completions",
-                                       {"model": modelo, "temperature": 0.6, "max_tokens": 7000, "messages": [{"role": "user", "content": prompt}]},
+                                       {"model": modelo, "temperature": 0.6, "max_tokens": 3000, "reasoning_effort": "low", "messages": [{"role": "user", "content": prompt}]},
                                        {"Authorization": "Bearer " + clave}, timeout=180)
             if cod == 200:
                 try:
@@ -169,7 +169,9 @@ def preguntar(prompt):
                     CUENTA["preguntas " + modelo] += 1
                     time.sleep(5)
                     return modelo, r["fichas"]
+                CUENTA["respuesta que no vale " + modelo] += 1
                 break
+            CUENTA["HTTP {} {}".format(cod, modelo)] += 1
             if cod == 429 and not re.search(r"per ?day|\bTPD\b|\bRPD\b", txt, re.I) and intento < 2:
                 time.sleep(35)
                 continue
@@ -183,6 +185,15 @@ def preguntar(prompt):
     return None
 
 
+def insistir(prompt, fin, uno=False):
+    """Google contesta «ocupado» (503) a ratos: se espera con el mismo encargo en vez de soltar la ficha (13/12/2026)."""
+    while True:
+        r = preguntar(prompt, uno)
+        if r or time.time() > fin - 60 or not any(k not in FUERA and (uno or k[0] == "gemini") for k in CADENA):
+            return r
+        time.sleep(45)
+
+
 def main():
     if not c.URL or not c.CLAVE or not CADENA:
         c.log("Faltan secretos")
@@ -192,13 +203,20 @@ def main():
         sys.exit(1)
     fin = time.time() + MINUTOS * 60
     total = collections.Counter()
+    fallos = 0
     while time.time() < fin - 150 and any(k not in FUERA for k in CADENA):
         cod, r = api({"accion": "textos_lote", "n": LOTE})
         fichas = r.get("fichas") or []
         if cod != 200 or not fichas:
             # Si llega una página en vez de datos es el cortafuegos del alojamiento: se deja y lo intenta la pasada siguiente
             c.log("Sin lote:", cod, "el alojamiento ha respondido con una página" if "<html" in str(r.get("error", "")).lower() else str(r.get("error", ""))[:80])
+            fallos += 1
+            if cod == 0 and fallos < 4:   # el servidor no ha contestado a tiempo: se espera y se vuelve a pedir
+                time.sleep(90)
+                continue
             break
+        fallos = 0
+        por = POR_PREGUNTA if any(k[0] == "gemini" and k not in FUERA for k in CADENA) else 1
         ex = cf.ThreadPoolExecutor(12)
         fut = {ex.submit(leer, f): f for f in fichas}
         items, listas = [], []
@@ -219,12 +237,12 @@ def main():
             pass
         ex.shutdown(wait=False, cancel_futures=True)
         items += [{"id": f["id"], "estado": "sin_web", "motivo": "no contesta"} for f in fichas if not f.get("visto")]
-        for i in range(0, len(listas), POR_PREGUNTA):
-            g = listas[i:i + POR_PREGUNTA]
+        for i in range(0, len(listas), por):
+            g = listas[i:i + por]
             loc = "\n\n".join("── id {} ──\nDatos: {}\nArranque: {}\nSu web dice:\n{}".format(
                 f["id"], json.dumps({k: v for k, v in f.items() if k in ("nombre", "tipo", "cocina", "direccion", "zona", "ciudad", "provincia", "servicios") and v}, ensure_ascii=False),
-                ARRANQUES[f["id"] % len(ARRANQUES)], f["txt"]) for f in g)
-            r = preguntar(ENCARGO.format(n=len(g), locales=loc)) if time.time() < fin + 60 else None
+                ARRANQUES[f["id"] % len(ARRANQUES)], f["txt"] if por > 1 else f["txt"][:3500]) for f in g)
+            r = insistir(ENCARGO.format(n=len(g), locales=loc), fin, len(g) == 1) if time.time() < fin + 60 else None
             res = {}
             if r:
                 for x in r[1]:
@@ -236,11 +254,13 @@ def main():
                 for v in van:
                     v["avisos"] = {k: lengua.avisos(v[k], k, webs[v["id"]]) for k in ("es", "en", "de") if v[k]}
                     CUENTA["avisos del corrector"] += sum(len(a) for a in v["avisos"].values())
-                # Sin avisos firmes no hace falta la segunda lectura: se ahorra cupo para otro local
-                limpios = [v for v in van if not any("puede ser un nombre" not in a for l in v["avisos"].values() for a in l)]
+                # Sin avisos firmes no hace falta la segunda lectura: se ahorra cupo para otro local. En inglés y alemán el corrector
+                # marca muchos platos españoles: solo cuentan si son varios.
+                firmes = lambda v, k: sum("puede ser un nombre" not in a for a in v["avisos"].get(k, []))
+                limpios = [v for v in van if not lengua.faltas(v["es"], webs[v["id"]]) and not firmes(v, "es") and firmes(v, "en") < 4 and firmes(v, "de") < 4]
                 CUENTA["limpias a la primera"] += len(limpios)
                 van = [v for v in van if v not in limpios]
-                r2 = preguntar(CORRECTOR.format(n=len(van), textos=json.dumps(van, ensure_ascii=False))) if van else None
+                r2 = insistir(CORRECTOR.format(n=len(van), textos=json.dumps(van, ensure_ascii=False)), fin, len(van) == 1) if van else None
                 bien = {int(x["id"]): x for x in (r2[1] if r2 else []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
                 for v in van:
                     b = bien.get(v["id"])
@@ -250,8 +270,10 @@ def main():
                         CUENTA["con faltas aún" if mal else "corregidas"] += 1
                         if mal:
                             res[v["id"]]["mal"] = "; ".join(mal)[:150]
+                    elif not lengua.faltas(v["es"], webs[v["id"]]):
+                        CUENTA["sin segunda lectura, pero sin faltas"] += 1
                     else:
-                        del res[v["id"]]   # sin repasar no se publica
+                        del res[v["id"]]   # con faltas y sin repasar no se publica
                         CUENTA["sin corregir"] += 1
             for f in g:
                 x = res.get(f["id"])
