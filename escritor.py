@@ -35,6 +35,7 @@ for k in (c.GROQ, GROQ2):
         CADENA += [("groq", "openai/gpt-oss-120b", k)]   # nada de modelos pequeños: escriben con giros que no son de aquí (12/12/2026)
 FUERA = set()
 CUENTA = collections.Counter()
+MALAS = [0]   # respuestas que gastaron cupo y no valían
 INTERIOR = re.compile(r"(nosotros|quienes|qui[eé]n|historia|sobre|about|local|restaurante|cocina|carta|men[uú]|especialidad|filosof|conocenos|con[oó]cenos|el-bar|espacio)", re.I)
 NO_INTERIOR = re.compile(r"(cookie|privac|legal|aviso|reserv|contact|blog|noticia|tienda|shop|cart|login|cuenta|empleo|trabaja|politica|terminos|condiciones|\.(jpe?g|png|webp|pdf|zip)$)", re.I)
 ARRANQUES = ["lo que se come allí (un plato o producto concreto)", "la calle, el barrio o el entorno donde está", "el tipo de cocina y cómo la trabajan",
@@ -142,6 +143,30 @@ def cifras_ajenas(texto, f, fuente):
     return [x for x in re.findall(r"\d+", texto) if x not in s]
 
 
+# La forma exacta de la respuesta: sin esto, flash-lite mandaba a ratos listas sueltas o saltos de línea sin escapar (13/12/2026)
+FORMA = {"type": "OBJECT", "required": ["fichas"], "properties": {"fichas": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["id", "es", "en", "de"],
+         "properties": {k: {"type": "INTEGER" if k == "id" else "STRING"} for k in ("id", "suya", "hay", "es", "en", "de")}}}}}
+
+
+def fichas_de(t):
+    """La lista de fichas de la respuesta, venga como venga: {"fichas": […]}, la lista suelta o una sola ficha."""
+    t = re.sub(r"(?m)^```(?:json)?|```$", "", re.sub(r"(?s)<think>.*?</think>", "", t or "")).strip()
+    for a in (t.find("{"), t.find("[")):
+        if a < 0:
+            continue
+        try:
+            j = json.JSONDecoder(strict=False).raw_decode(t[a:])[0]
+        except Exception:
+            continue
+        if isinstance(j, dict) and isinstance(j.get("fichas"), list):
+            return j["fichas"]
+        if isinstance(j, list) and j and isinstance(j[0], dict):
+            return j
+        if isinstance(j, dict) and "id" in j and "es" in j and t[:1] != "[":
+            return [j]
+    return None
+
+
 def preguntar(prompt, uno=False):
     """(ia, json) o None si ninguna contesta. Groq solo entra con un local: su cupo por minuto (8.000) no da para más."""
     for prov, modelo, clave in CADENA:
@@ -152,7 +177,7 @@ def preguntar(prompt, uno=False):
             if prov == "gemini":
                 cod, txt = agente.http("https://generativelanguage.googleapis.com/v1beta/models/" + modelo + ":generateContent",
                                        {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                                        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 24000, "responseMimeType": "application/json"}},
+                                        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 24000, "responseMimeType": "application/json", "responseSchema": FORMA}},
                                        {"x-goog-api-key": clave}, timeout=180)
             else:
                 cod, txt = agente.http("https://api.groq.com/openai/v1/chat/completions",
@@ -164,12 +189,15 @@ def preguntar(prompt, uno=False):
                     t = ("".join(p.get("text", "") for p in j["candidates"][0]["content"]["parts"]) if prov == "gemini" else j["choices"][0]["message"]["content"]) or ""
                 except Exception:
                     t = ""
-                r = agente.json_de(re.sub(r"(?s)<think>.*?</think>", "", t))
-                if r and isinstance(r.get("fichas"), list):
+                r = fichas_de(t)
+                if r:
                     CUENTA["preguntas " + modelo] += 1
                     time.sleep(5)
-                    return modelo, r["fichas"]
+                    return modelo, r
                 CUENTA["respuesta que no vale " + modelo] += 1
+                MALAS[0] += 1
+                fr = re.search(r'"finish_?[rR]eason":\s*"(\w+)"', txt)
+                c.log("   respuesta que no vale: {} · {} caracteres · fin {} · empieza por {}".format(modelo, len(t), fr.group(1) if fr else "?", "llave" if t[:1] == "{" else "corchete" if t[:1] == "[" else "nada" if not t else "texto"))
                 break
             CUENTA["HTTP {} {}".format(cod, modelo)] += 1
             if cod == 429 and not re.search(r"per ?day|\bTPD\b|\bRPD\b", txt, re.I) and intento < 2:
@@ -187,9 +215,10 @@ def preguntar(prompt, uno=False):
 
 def insistir(prompt, fin, uno=False):
     """Google contesta «ocupado» (503) a ratos: se espera con el mismo encargo en vez de soltar la ficha (13/12/2026)."""
+    malas = MALAS[0]
     while True:
         r = preguntar(prompt, uno)
-        if r or time.time() > fin - 60 or not any(k not in FUERA and (uno or k[0] == "gemini") for k in CADENA):
+        if r or MALAS[0] >= malas + 2 or time.time() > fin - 60 or not any(k not in FUERA and (uno or k[0] == "gemini") for k in CADENA):
             return r
         time.sleep(45)
 
