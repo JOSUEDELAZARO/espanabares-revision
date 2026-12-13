@@ -28,6 +28,17 @@ DE_AQUI = {
     r"en base a": "a partir de, según", r"a nivel de": "en", r"bebestibles?": "bebidas", r"smoothies?": "batido", r"toppings?": "ingredientes para añadir", r"after ?works?": "copa después del trabajo", r"snacks?": "aperitivo, picoteo", r"burgers?": "hamburguesa", r"shakes?": "batido", r"finger food": "para comer con las manos", r"online": "por internet", r"parking": "aparcamiento", r"chef ejecutivo": "jefe de cocina", r"picadas": "para picar",
 }
 
+# Platos y palabras de hostelería correctas que el diccionario no trae: marcarlas tiraba textos buenos (13/12/2026)
+VALEN = set("""dosa dosas idli idlis biryani biryanis korma vindaloo tikka masala naan samosa samosas pinsa pinsas gyoza gyozas fideuá fideuás tapeo tapear
+brasería braserías especiada especiadas especiado especiados ramen udon yakisoba tempura teriyaki nigiri nigiris maki makis uramaki uramakis sashimi ceviche ceviches tiradito
+tiraditos poke pokes bao baos kimchi dumpling dumplings wok burrata focaccia focaccias pinsería carpaccio carpaccios tataki tatakis tartar risotto risottos gnocchi ñoquis
+hummus falafel kebab kebabs shawarma tzatziki arepa arepas tequeño tequeños cachapa empanadilla empanadillas birria cochinita pibil cajeta margaritas michelada micheladas
+mezcal mezcales smash brioche pastrami cheesecake brownie brownies crêpe crêpes vermutería vermuterías croquetería arrocería arrocerías chiringuito marisquería
+marisquerías pintxo pintxos txakoli chuletón chuletones esgarraet mollete molletes gilda gildas zamburiña zamburiñas gastrobar gastrobares coctelería coctelerías
+taproom sumiller sumilleres showcooking celíaco celíacos celiaco celiacos vegano veganos vegana veganas cachopo cachopos fabada marmitako escalivada coca""".split())
+# PREP_VERB confunde con un verbo lo que es un nombre: «al espeto», «con choco»
+REGLAS_FUERA = {"PREP_VERB"}
+
 CON_VERBO = re.compile(r"(?i)\b(es|son|está|están|fue|va|da|dan|abre|abrió|hay|lleva|llevan|nació|nace|vive|sirven?|ofrecen?|reúnen?|unen?|tienen?|hacen?|ocupan?|"
                        r"cocinan?|asan?|miran?|preparan?|elaboran?|combinan?|mezclan?|funcionan?|encuentra|sitúa|ubica|centra|especializa|dedica|dispone|cuenta|"
                        r"propone|recibe|acoge|conserva|mantiene|destaca|forma|trabaja|trae|rinde|apuesta|celebra|organiza|permite|incluye|pertenece|recupera|"
@@ -64,6 +75,8 @@ def _mirar(texto, idioma, fuente):
         b = texto.encode("utf-16-le")
         tz = b[m["offset"] * 2:(m["offset"] + m["length"]) * 2].decode("utf-16-le", "ignore")
         regla, cat = m["rule"]["id"], m["rule"].get("category", {}).get("id", "")
+        if idioma == "es" and (regla in REGLAS_FUERA or tz.lower() in VALEN):
+            continue
         tipo = "ortografia" if m["rule"].get("issueType") == "misspelling" or "MORFOLOGIK" in regla or "SPELL" in regla else "gramatica"
         propio = bool(re.search(r"(?<![.!?»] )(?<!^)[A-ZÁÉÍÓÚÑÜ]", tz)) or tz[:1].isupper()
         dudoso = propio or (tipo == "ortografia" and _llano(tz) in web)
@@ -99,7 +112,7 @@ def sin_verbo(texto):
 
 
 # Frases de reseña de cliente: en una ficha parecen una opinión nuestra («la carta es justa y necesaria», 13/12/2026)
-OPINION = re.compile(r"(?i)\b(precios? (son |muy )*(interesantes?|razonables?|buenos)|justa y necesaria|se (cocina|come) (muy )?bien|servicio (diligente|rápido|excelente|impecable)|"
+OPINION = re.compile(r"(?i)\b(precios? (son |muy )*(interesantes?|razonables?|buenos)|justa y necesaria|se (cocina|come) (muy )?bien|anima a repetir|repetir la visita|servicio esmerado|precios[oa]s?|servicio (diligente|rápido|excelente|impecable)|"
                      r"fácil de encontrar|relación calidad[- /]precio|(muy )?recomendable|lo recomiend[oa]n?|sin complicaciones|de buena calidad|no defrauda|vale la pena)\b")
 
 
