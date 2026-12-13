@@ -34,7 +34,7 @@ brasería braserías especiada especiadas especiado especiados ramen udon yakiso
 tiraditos poke pokes bao baos kimchi dumpling dumplings wok burrata focaccia focaccias pinsería carpaccio carpaccios tataki tatakis tartar risotto risottos gnocchi ñoquis
 hummus falafel kebab kebabs shawarma tzatziki arepa arepas tequeño tequeños cachapa empanadilla empanadillas birria cochinita pibil cajeta margaritas michelada micheladas
 mezcal mezcales smash brioche pastrami cheesecake brownie brownies crêpe crêpes vermutería vermuterías croquetería arrocería arrocerías chiringuito marisquería
-marisquerías pintxo pintxos txakoli chuletón chuletones esgarraet mollete molletes gilda gildas espeto espetos espetes zamburiña zamburiñas gastrobar gastrobares coctelería coctelerías
+marisquerías pintxo pintxos txakoli chuletón chuletones esgarraet mollete molletes gilda gildas tandoor tandoori mutabal moutabal porter porters stout lager lagers ipa pitiusa pitiuso pitiusas pitiusos espeto espetos espetes zamburiña zamburiñas gastrobar gastrobares coctelería coctelerías
 taproom sumiller sumilleres showcooking celíaco celíacos celiaco celiacos vegano veganos vegana veganas cachopo cachopos fabada marmitako escalivada coca""".split())
 # PREP_VERB confunde con un verbo lo que es un nombre: «al espeto», «con choco»
 REGLAS_FUERA = {"PREP_VERB"}
