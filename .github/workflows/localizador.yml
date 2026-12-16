@@ -1,0 +1,48 @@
+name: Localizador
+
+# Cada media hora: pone calle, código postal y teléfono a las fichas que solo tienen nombre y punto en el mapa.
+on:
+  schedule:
+    - cron: "2,32 * * * *"
+  workflow_dispatch:
+    inputs:
+      minutos:
+        description: Minutos de trabajo
+        default: "25"
+
+concurrency:
+  group: localizador
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  localizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - id: mes
+        run: echo "mes=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Directorio abierto guardado (Overture publica uno al mes)
+        id: ov
+        uses: actions/cache@v4
+        with:
+          path: es.ndjson
+          key: overture-${{ steps.mes.outputs.mes }}
+      - uses: actions/setup-node@v4
+        if: steps.ov.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+      - name: Bajar el directorio abierto (solo la primera vez del mes)
+        if: steps.ov.outputs.cache-hit != 'true'
+        run: |
+          npm install --silent --no-save hyparquet
+          node overture.mjs es.ndjson
+      - name: Localizador
+        run: python3 localizador.py
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          API_CLAVE: ${{ secrets.API_CLAVE }}
+          MINUTOS: ${{ inputs.minutos || '25' }}
