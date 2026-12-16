@@ -28,6 +28,7 @@ import captador
 VOLCADO = os.environ.get("OVERTURE", "es.ndjson")
 MINUTOS = float(os.environ.get("MINUTOS", "25"))
 LOTE = int(os.environ.get("LOTE", "200"))
+RITMO = float(os.environ.get("RITMO", "60"))
 CARTO = "https://www.cartociudad.es/geocoder/api/geocoder/reverseGeocode?lon={}&lat={}"
 CUENTA = collections.Counter()
 log = captador.log
@@ -404,6 +405,7 @@ def main():
     cargar()
     fin, total, puso = time.time() + MINUTOS * 60, 0, collections.Counter()
     while time.time() < fin:
+        t0 = time.time()
         cod, r = api({"accion": "sitio_lote", "n": LOTE})
         fichas = r.get("fichas") or []
         if cod != 200 or not fichas:
@@ -422,6 +424,8 @@ def main():
         if sum(x["estado"] == "libera" for x in items) > len(items) / 2:
             log("CartoCiudad no contesta: se deja para la próxima pasada.")
             break
+        # El hosting tiene un tope de consultas a la base de datos por hora: un lote por minuto y no más (el 12/12 un robot lo agotó y la web cayó).
+        time.sleep(max(0, min(RITMO - (time.time() - t0), fin - time.time())))
     log("TOTAL fichas miradas:", total, "·", dict(puso), "·", dict(CUENTA))
 
 
