@@ -163,6 +163,52 @@ def jsonld(h):
     return out
 
 
+DIAS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6, "sunday": 7,
+        "mo": 1, "tu": 2, "we": 3, "th": 4, "fr": 5, "sa": 6, "su": 7}
+TRAMO = re.compile(r"((?:[A-Za-z]{2}(?:\s*-\s*[A-Za-z]{2})?)(?:\s*,\s*[A-Za-z]{2}(?:\s*-\s*[A-Za-z]{2})?)*)\s+(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})")
+
+
+def horario_de(nodos):
+    """El horario que declara la propia web para los buscadores (schema.org). Nada de adivinarlo del texto."""
+    def hh(x):
+        m = re.match(r"(\d{1,2}):(\d{2})", str(x or ""))
+        return "{:02d}:{}".format(int(m.group(1)), m.group(2)) if m and int(m.group(1)) <= 24 else ""
+    grupos = []
+    for n in nodos:
+        sem = {d: [] for d in range(1, 8)}
+        e = n.get("openingHoursSpecification") or []
+        for s in e if isinstance(e, list) else [e]:
+            if not isinstance(s, dict):
+                continue
+            a, c = hh(s.get("opens")), hh(s.get("closes"))
+            ds = s.get("dayOfWeek") or []
+            for d in ds if isinstance(ds, list) else [ds]:
+                d = DIAS.get(str(d).rsplit("/", 1)[-1].lower())
+                if d and a and c and a != c:
+                    sem[d].append([a, "24:00" if c == "00:00" else c])
+        e = n.get("openingHours") or []
+        for t in e if isinstance(e, list) else [e]:
+            for m in TRAMO.finditer(t if isinstance(t, str) else ""):
+                for g in re.split(r"\s*,\s*", m.group(1).strip()):
+                    p = [DIAS.get(y.lower()) for y in re.split(r"\s*-\s*", g)]
+                    if None in p:
+                        continue
+                    d = p[0]
+                    while True:
+                        a, c = hh(m.group(2)), hh(m.group(3))
+                        if a and c and a != c:
+                            sem[d].append([a, "24:00" if c == "00:00" else c])
+                        if d == p[-1]:
+                            break
+                        d = d % 7 + 1
+        if any(sem.values()):
+            g = {str(d): sorted([list(y) for y in {tuple(z) for z in v}])[:3] for d, v in sem.items()}
+            if g not in grupos:
+                grupos.append(g)
+    # Dos horarios distintos en la misma web: son de dos locales, o uno está viejo. No se elige.
+    return grupos[0] if len(grupos) == 1 else None
+
+
 def punto_de(h, nodos):
     for n in nodos:
         g = n.get("geo") if isinstance(n.get("geo"), dict) else n
@@ -278,6 +324,33 @@ def texto_pdf(b):
 
 CARTA = re.compile(r"\b(carta|cartas|menus?|men[uú]|men[uú]s|food|platos|tapas|speisekarte|raciones|pizzas|nuestra-carta)\b", re.I)
 NO_CARTA = re.compile(r"(vino|wine|bodega|boda|evento|grupo|navidad|regalo|infantil|celebraci|bebida|drinks|cocktail|postre|login|carrito|tripadvisor|facebook|instagram)", re.I)
+# 16/12/2026 · Para ENLAZAR la carta se exige más que para mirar sus precios: lo va a pulsar un cliente.
+MAL_ENLACE = re.compile(r"(al[eé]rg|pedido|order|delivery|reserv|blog|noticia|news|evento|event|ticket|blogspot|esdeven|nochevieja|noche-?vieja|reyes|sant-?esteve|valent[ií]n|producto|product|categor|/tag/|"
+                        r"grupo|celebra|empresa|catering|franquicia|alojamiento|habitacion|cursos?|trabaja|20(?:0\d|1\d|2[0-4])(?!\d))", re.I)
+OTRO_IDIOMA = re.compile(r"(/(en|de|fr|ca|eu|gl|it|nl|ru)(/|$)|english|deutsch|fran[cç]ais|\b(eng|ing|deu|fra)\b)", re.I)
+
+
+def enlace_carta(vistas):
+    """De lo que se ha abierto [(url, texto del enlace, precios, trae la carta en foto o PDF, es PDF)], la que se puede enlazar. '' si ninguna convence."""
+    mejor, nota = "", 0
+    for u, t, precios, adjunta, pdf in vistas:
+        p = urllib.parse.unquote(urllib.parse.urlparse(u).path)
+        s = p + " " + t
+        if MAL_ENLACE.search(u + " " + t) or NO_CARTA.search(s) or OTRO_IDIOMA.search(s) or len(u) > 250 or (not pdf and p.strip("/").count("/") >= 2):
+            continue
+        if not p.strip("/") and not host(u).startswith("carta."):
+            continue
+        # Una página de su web que se llama «carta» a secas es su carta aunque no ponga precios.
+        adjunta = adjunta or bool(re.search(r"/(la-|nuestra-)?carta(\.html?|\.php)?/?$", p, re.I))
+        carta = bool(re.search(r"\bcartas?\b", s.replace("_", " ").replace("-", " "), re.I))
+        if precios < 6 and not (carta and (adjunta or pdf)):
+            continue
+        n = 1 + 4 * carta + 2 * (precios >= 10) - 2 * ("menu del dia" in agente._llano(s.replace("-", " ")))
+        if n > nota:
+            mejor, nota = u, n
+    return mejor
+
+
 CONTACTO = re.compile(r"(contact|aviso-?legal|legal|privacidad|donde|localizaci|ubicaci|kontakt)", re.I)
 
 
@@ -318,21 +391,26 @@ def leer_local(f, web, portada=None):
     def vecina(u):
         p = urllib.parse.urlparse(u).path.rstrip("/")
         return bool(grupo) and host(u) == mio and p.startswith(grupo + "/") and not p.startswith(mia) and not CARTA.search(p[len(grupo):].replace("-", " "))
-    cartas = [u for u in dict.fromkeys(cartas) if u.rstrip("/") != fin.rstrip("/") and not vecina(u)][:3]
+    cartas = [u for u in dict.fromkeys(cartas) if u.rstrip("/") != fin.rstrip("/") and not vecina(u)]
+    cartas = sorted(cartas, key=lambda u: (bool(MAL_ENLACE.search(u)), bool(OTRO_IDIOMA.search(u)), "carta" not in u.lower()))[:3]
     contactos = [u for u, t in en if host(u) == mio and CONTACTO.search(u + " " + t)][:2]
     precios, visto, fuente = precios_de(llano_html(h)), [], fin
-    escaneadas = []
+    escaneadas, vistas, rotulo = [], [], dict(reversed(en))
     for u in cartas + contactos:
         if host(u) == mio and not rp.can_fetch(UA, u):
             continue
         if host(u) != mio and not re.search(r"\.pdf(\?|$)", u, re.I):
-            continue
+            # «carta.sudominio.es» o «carta-sudominio.com» también es suya.
+            if mio.split(".")[0] not in host(u) or not robots("{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(u))).can_fetch(UA, u):
+                continue
         fu, t, bb = bajar(u, 8_000_000)
         if not fu:
             continue
         if "pdf" in t or bb[:4] == b"%PDF":
             x = texto_pdf(bb)
             v = precios_de(x)
+            if u in cartas:
+                vistas.append((u, rotulo.get(u, ""), len(v), True, True))
             if len(v) >= 10:
                 if len(v) > len(precios):
                     precios, fuente = v, u
@@ -343,6 +421,9 @@ def leer_local(f, web, portada=None):
             paginas[fu] = hh
             if u in cartas:
                 v = precios_de(llano_html(hh))
+                adj = re.search(r"(?i)(?:src|href|data)\s*=\s*[\"'][^\"']*(?:carta|men[uú])[^\"']*\.(?:jpe?g|png|webp|pdf)", hh)
+                if len(llano_html(hh)) > 300 and not re.search(r"(?i)en construcci[oó]n|pr[oó]ximamente|p[aá]gina no encontrada|not found", llano_html(hh)[:1500]):
+                    vistas.append((u, rotulo.get(u, ""), len(v), bool(adj), False))
                 if len(v) > len(precios):
                     precios, fuente = v, u
                 if len(v) < 10:
@@ -355,14 +436,22 @@ def leer_local(f, web, portada=None):
     plano = " ".join(llano_html(x) for x in paginas.values())
     r = {"correos": correos_de(todo)[:12]}
     for red in ("instagram", "facebook"):
-        us = [u for u in re.findall(r"https?://(?:[a-z0-9-]+\.)*" + red + r"\.com/[^\s\"'<>\\]+", html.unescape(todo)) if not re.search(r"/(p|reel|share|sharer|plugins|tr|explore|dialog)[/.?]", u)]
+        us = [u for u in re.findall(r"https?://(?:[a-z0-9-]+\.)*" + red + r"\.com/[^\s\"'<>\\]+", html.unescape(todo))
+              if not re.search(r"/(" + ("p|" if red == "instagram" else "") + r"reel|share|sharer|plugins|tr|explore|dialog)[/.?]|\.com/(\d{1,6}|wix|wordpress|business|privacy|policies|help|legal)(/|$)", u)
+              and not re.search(r"profile\.php(?!\?.*\bid=\d)", u)]
         if us:
-            r[red] = collections.Counter(u.split("?")[0].rstrip("/") for u in us).most_common(1)[0][0]
+            r[red] = collections.Counter((re.sub(r"\?.*?\b(id=\d+).*", r"?\1", u) if "profile.php" in u else u.split("?")[0]).rstrip("/") for u in us).most_common(1)[0][0]
+    c = enlace_carta(vistas)
+    if c:
+        r["carta"] = c
     tels = telefonos_de(todo)
     unico = len(tels) <= 2
     if unico and tels and not f.get("telefonos"):
         r["telefono"] = tels[0]
     if unico:
+        s = horario_de(nodos)
+        if s:
+            r["horario"] = s
         p = punto_de(todo, nodos)
         if p:
             r["lat"], r["lon"] = p
