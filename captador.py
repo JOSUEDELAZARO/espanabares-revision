@@ -436,8 +436,10 @@ def leer_local(f, web, portada=None):
     plano = " ".join(llano_html(x) for x in paginas.values())
     r = {"correos": correos_de(todo)[:12]}
     for red in ("instagram", "facebook"):
-        us = [u for u in re.findall(r"https?://(?:[a-z0-9-]+\.)*" + red + r"\.com/[^\s\"'<>\\]+", html.unescape(todo))
-              if not re.search(r"/(" + ("p|" if red == "instagram" else "") + r"reel|share|sharer|plugins|tr|explore|dialog)[/.?]|\.com/(\d{1,6}|wix|wordpress|business|privacy|policies|help|legal)(/|$)", u)
+        # 18/12/2026 · enlace escrito dos veces («instagram.com/https://instagram.com/cuenta»): vale el de dentro.
+        us = [re.sub(r"^.*(https?:/+)", r"\1", u) for u in re.findall(r"https?://(?:[a-z0-9-]+\.)*" + red + r"\.com/[^\s\"'<>\\]+", html.unescape(todo))]
+        us = [u for u in us if re.match(r"https?://(?:[a-z0-9-]+\.)*" + red + r"\.com/(?!(?:https?|www)(?:[:/]|$))[^/]", u)
+              and not re.search(r"/(" + ("p|" if red == "instagram" else "") + r"reel|share|sharer|plugins|tr|explore|dialog)[/.?]|\.com/(\d{1,6}|wix|wordpress|business|privacy|policies|help|legal)(/|$)", u)
               and not re.search(r"profile\.php(?!\?.*\bid=\d)", u)]
         if us:
             r[red] = collections.Counter((re.sub(r"\?.*?\b(id=\d+).*", r"?\1", u) if "profile.php" in u else u.split("?")[0]).rstrip("/") for u in us).most_common(1)[0][0]
