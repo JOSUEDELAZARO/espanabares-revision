@@ -116,8 +116,14 @@ OPINION = re.compile(r"(?i)\b(precios? (son |muy )*(interesantes?|razonables?|bu
                      r"fácil de encontrar|relación calidad[- /]precio|(muy )?recomendable|lo recomiend[oa]n?|sin complicaciones|de buena calidad|no defrauda|vale la pena)\b")
 
 
+# El agente contando lo que no ha encontrado, en vez de hablar del local («…reservar mesas para grupos, sin mencionar precios ni horarios», 25/12/2026)
+META = re.compile(r"(?i)\b(sin (mencionar|especificar|indicar|detallar|precisar)\b|no se (menciona|especifica|indica|detalla|precisa)n?\b|(la|su|esta) (página )?web (no )?(indica|menciona|dice|especifica|detalla|informa|señala)\b|"
+                  r"según (la|su) (página )?web|no (hay|consta) información|(los|estos) datos (facilitados|proporcionados|disponibles)|"
+                  r"without (mentioning|specifying)|(is|are) not (specified|mentioned)|according to (its|the|their) website|ohne Angabe|nicht (angegeben|erwähnt)|laut (der |ihrer |seiner )?Website)")
+
+
 def opiniones(texto):
-    return [m.group(0) for m in OPINION.finditer(texto or "")]
+    return [m.group(0) for m in OPINION.finditer(texto or "")] + [m.group(0) for m in META.finditer(texto or "")]
 
 
 def faltas(texto, fuente=""):
