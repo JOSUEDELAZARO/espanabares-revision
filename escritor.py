@@ -243,7 +243,7 @@ def preguntar(prompt, uno=False):
             if cod == 429 and not re.search(r"per ?day|\bTPD\b|\bRPD\b", txt, re.I) and intento < 2:
                 time.sleep(35)
                 continue
-            if cod == 503 and intento < 2:
+            if cod == 503 and prov == "groq" and intento < 2:   # con Google ocupado se pasa al modelo siguiente sin esperar; si lo están todos, espera insistir() (25/12/2026)
                 time.sleep(15)
                 continue
             if cod in (401, 403, 404, 413, 429):
