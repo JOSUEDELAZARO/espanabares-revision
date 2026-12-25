@@ -1,0 +1,37 @@
+name: Revisor de fotos
+
+# Cada media hora: mira las fotos nuevas de las fichas. Quita lo que no es una foto y pone delante una del local.
+on:
+  schedule:
+    - cron: "18,48 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fotos
+  cancel-in-progress: false
+
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Modelo guardado
+        uses: actions/cache@v4
+        with:
+          path: ~/modelo_fotos
+          key: clip-vit-base-patch16-1
+      - name: Librerías
+        run: pip install -q numpy==2.2.6 pillow==11.3.0 onnxruntime==1.22.1
+      - name: Revisor de fotos
+        run: python3 fotos.py
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          API_CLAVE: ${{ secrets.API_CLAVE }}
+          MINUTOS: "25"

@@ -65,6 +65,7 @@ PARA QUE LO ENCUENTREN (Google y los buscadores con IA)
 - La PRIMERA FRASE es la que enseñan Google y las IA: sola tiene que decir qué es (su tipo o su cocina), cómo se llama y en qué población está, con lo que más lo distingue. Como mucho 150 caracteres, completa, en mayúscula inicial: si sale más larga, pártela en dos. «Arranque» dice qué rasgo destacar en ella; no es texto para copiar.
 - Usa las palabras con las que la gente busca, si la web las respalda: platos con su nombre, tipo de cocina, barrio o zona, y para qué va la gente (menú del día, terraza, grupos, desayunos, sin gluten, junto a la playa…). Una vez cada cosa: repetir palabras o la población para posicionar está prohibido (la población, dos veces como mucho).
 - Frases que se entiendan sueltas, con sujeto claro y datos comprobables: una IA debe poder citar cualquiera para responder «¿dónde comer tal plato en tal sitio?». Nada de frases vacías que no contesten a nada.
+- El texto no puede empezar así, porque ya lo hacen demasiadas fichas (# es el nombre del local): {gastados}.
 - Cada local, distinto: cambia el orden, la construcción y lo que se destaca. Nada de muletillas que salen en todas las fichas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se centra en», «combina tradición y…»): di el plato o el detalle directamente, con verbos variados. Si es una cadena, habla de ESTE local (su calle, su zona), no de la marca en general.
 - «es»: entre 400 y 900 caracteres en dos párrafos (sepáralos con \\n\\n): primero qué es y su cocina; después el sitio, el ambiente y los servicios. «en» y «de»: la misma información, escrita como la buscaría un inglés o un alemán que viaja, natural y no palabra por palabra; los nombres de los platos españoles se dejan y, si hace falta, se explican. Las tres versiones, completas y acabadas en punto, cada una en su clave y en su idioma; el texto alemán no puede terminar en una partícula suelta («… an.»).
 - «suya»: "si" si la web es de ese local (o de su grupo y habla de él) y es de hostelería; "no" si es de OTRO negocio, está en venta o no tiene que ver. Con "no", deja los textos vacíos.
@@ -76,6 +77,22 @@ LOCALES
 Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…","en":"…","de":"…"}}]}}"""
 
 CORRECTOR = lengua.CORRECTOR
+
+# 25/12/2026 · Dos de cada cinco rechazos eran «arranque muy visto»: el texto estaba bien y se tiraba entero. Ahora se cambia solo la primera frase.
+OTRA_FRASE = """Rehaz SOLO la primera frase de estas descripciones de locales de hostelería de España. Di lo mismo, sin añadir ningún dato: qué es el local, cómo se llama y en qué población está, con lo que más lo distingue. En castellano de España impecable, una oración completa con su verbo y 150 caracteres como mucho.
+No puede empezar así (# es el nombre del local): {gastados}.
+Empieza por el rasgo que se indica en «empieza», y que cada una arranque de forma distinta.
+
+FRASES
+{frases}
+
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"es":"…","en":"","de":""}}]}}"""
+
+
+def tres(texto, nombre):
+    """Las tres primeras palabras, sin el nombre: lo mismo que mira el servidor (esTres)."""
+    t = re.sub(re.escape(nombre), "#", texto.strip(), flags=re.I) if nombre else texto.strip()
+    return " ".join(t.split()[:3]).lower()
 
 
 def api(datos):
@@ -232,7 +249,7 @@ def main():
         sys.exit(1)
     fin = time.time() + MINUTOS * 60
     total = collections.Counter()
-    fallos = 0
+    fallos, vistos = 0, []
     while time.time() < fin - 150 and any(k not in FUERA for k in CADENA):
         cod, r = api({"accion": "textos_lote", "n": LOTE})
         fichas = r.get("fichas") or []
@@ -245,6 +262,8 @@ def main():
                 continue
             break
         fallos = 0
+        vistos = [str(x) for x in r.get("vistos") or vistos]
+        gastados = " / ".join("«" + x + "…»" for x in vistos) or "ninguno"
         por = POR_PREGUNTA if any(k[0] == "gemini" and k not in FUERA for k in CADENA) else 1
         ex = cf.ThreadPoolExecutor(12)
         fut = {ex.submit(leer, f): f for f in fichas}
@@ -271,7 +290,7 @@ def main():
             loc = "\n\n".join("── id {} ──\nDatos: {}\nArranque: {}\nSu web dice:\n{}".format(
                 f["id"], json.dumps({k: v for k, v in f.items() if k in ("nombre", "tipo", "cocina", "direccion", "zona", "ciudad", "provincia", "servicios") and v}, ensure_ascii=False),
                 ARRANQUES[f["id"] % len(ARRANQUES)], f["txt"] if por > 1 else f["txt"][:3500]) for f in g)
-            r = insistir(ENCARGO.format(n=len(g), locales=loc), fin, len(g) == 1) if time.time() < fin + 60 else None
+            r = insistir(ENCARGO.format(n=len(g), locales=loc, gastados=gastados), fin, len(g) == 1) if time.time() < fin + 60 else None
             res = {}
             if r:
                 for x in r[1]:
@@ -304,6 +323,20 @@ def main():
                     else:
                         del res[v["id"]]   # con faltas y sin repasar no se publica
                         CUENTA["sin corregir"] += 1
+                cambiar = [f for f in g if f["id"] in res and not res[f["id"]].get("mal") and tres(str(res[f["id"]].get("es", "")), f["nombre"]) in vistos]
+                if cambiar:
+                    fr = {f["id"]: re.split(r"(?<=[.!?])\s", str(res[f["id"]]["es"]).strip(), maxsplit=1) for f in cambiar}
+                    r3 = insistir(OTRA_FRASE.format(gastados=gastados, frases=json.dumps([{"id": f["id"], "nombre": f["nombre"], "frase": fr[f["id"]][0], "empieza": ARRANQUES[(f["id"] + 3) % len(ARRANQUES)]} for f in cambiar], ensure_ascii=False)), fin, len(cambiar) == 1)
+                    for x in (r3[1] if r3 else []):
+                        i = int(x["id"]) if isinstance(x, dict) and str(x.get("id", "")).isdigit() else 0
+                        f = next((q for q in cambiar if q["id"] == i), None)
+                        n = str((x or {}).get("es", "")).strip() if f else ""
+                        if f and 40 <= len(n) <= 220 and tres(n, f["nombre"]) not in vistos and not lengua.faltas(n, webs[i]):
+                            corte = re.match(r"(?s)[^.!?]*[.!?]+(\s*)", str(res[i]["es"]).strip())
+                            res[i]["es"] = n + ("\n\n" if corte and "\n" in corte.group(1) else " ") + (fr[i][1] if len(fr[i]) > 1 else "")
+                            CUENTA["primera frase cambiada"] += 1
+                        else:
+                            CUENTA["primera frase igual"] += 1
             for f in g:
                 x = res.get(f["id"])
                 if not r:
