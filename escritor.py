@@ -48,7 +48,7 @@ REGLAS
 - NO INVENTES nada. Si un dato no está en los datos ni en la web, no se pone.
 - Di lo concreto de ESE local: platos con su nombre, productos, forma de cocinar, cómo es el sitio, origen, barrio, para qué sirve. Un texto que valdría para otro local no vale.
 - Prohibidas las frases hechas y la publicidad («lugar ideal», «experiencia única», «delicioso», «inigualable», «para todos los gustos», «experiencia gastronómica», «lugar perfecto», «paladar», «para disfrutar», «en el corazón de»), las opiniones de clientes, puntuaciones y premios que no diga su web.
-- No pongas teléfonos, correos, direcciones web, precios, horarios, ofertas, fechas, vacantes ni el nombre de artistas o actuaciones de la programación: ya salen en la ficha o caducan.
+- No pongas teléfonos, correos, direcciones web, precios, horarios, cuántos días abre, ofertas, fechas, vacantes ni el nombre de artistas o actuaciones de la programación: ya salen en la ficha o caducan.
 - Nada de muertes, herencias, traspasos, pleitos ni vida privada.
 - No llames «bar» a lo que no lo es: usa su tipo.
 
