@@ -34,6 +34,7 @@ import urllib.request
 import urllib.robotparser
 
 import horario
+import platos
 import agente  # búsqueda y utilidades compartidas con la revisión
 
 try:
@@ -312,6 +313,13 @@ def carta_con_ia(datos, tipo):
     return []
 
 
+def renglones_pdf(b):
+    try:
+        return "PDF " + "\n".join((p.extract_text() or "") for p in pypdf.PdfReader(io.BytesIO(b)).pages[:8])
+    except Exception:
+        return ""
+
+
 def texto_pdf(b):
     if not pypdf:
         return ""
@@ -420,6 +428,7 @@ def leer_local(f, web, portada=None):
     cartas = sorted(cartas, key=lambda u: (not es_rotulo(rotulos[u]), bool(MAL_ENLACE.search(FECHA_RUTA.sub("/", u))), bool(OTRO_IDIOMA.search(u)), "carta" not in u.lower()))[:4]
     contactos = sorted([u for u, t in en if host(u) == mio and CONTACTO.search(u + " " + t)], key=lambda u: not re.search(r"horari|contact|visit|donde", u, re.I))[:3]
     precios, visto, fuente = precios_de(llano_html(h)), [], fin
+    conplatos = [h] if len(precios) >= 8 else []
     escaneadas, vistas, rotulo = [], [], rotulos
     # La carta está en la propia portada (o su web ES la página de la carta).
     # Con platos a la vista: los precios de las entradas de un espectáculo no son una carta.
@@ -438,6 +447,8 @@ def leer_local(f, web, portada=None):
         if "pdf" in t or bb[:4] == b"%PDF":
             x = texto_pdf(bb)
             v = precios_de(x)
+            if u in cartas and len(v) >= 6 and not MAL_ENLACE.search(FECHA_RUTA.sub("/", u) + " " + rotulo.get(u, "")):
+                conplatos.append(renglones_pdf(bb))
             if u in cartas:
                 vistas.append((u, rotulo.get(u, ""), len(v), True, True))
             if len(v) >= 10:
@@ -453,6 +464,8 @@ def leer_local(f, web, portada=None):
             paginas[fu] = hh
             if u in cartas:
                 v = precios_de(llano_html(hh))
+                if len(v) >= 6 and not MAL_ENLACE.search(u + " " + rotulo.get(u, "")):
+                    conplatos.append(hh)
                 adj = re.search(r"(?i)(?:src|href|data)\s*=\s*[\"'][^\"']*(?:carta|men[uú])[^\"']*\.(?:jpe?g|png|webp|pdf)", hh)
                 if len(llano_html(hh)) > 300 and not re.search(r"(?i)en construcci[oó]n|pr[oó]ximamente|p[aá]gina no encontrada|not found", llano_html(hh)[:1500]):
                     vistas.append((u, rotulo.get(u, ""), len(v), bool(adj), False))
@@ -484,6 +497,10 @@ def leer_local(f, web, portada=None):
         c = ""
     if c:
         r["carta"] = c
+    pl = platos.de_paginas(conplatos) if conplatos else []
+    if pl:
+        r["platos"] = [{"es": x, "en": x, "de": x} for x in pl]
+        CUENTA["con especialidades"] += 1
     if unico and tels and not f.get("telefonos"):
         r["telefono"] = tels[0]
     if unico:
