@@ -135,7 +135,7 @@ CORRECTOR = """Eres corrector de textos de un directorio de hostelería de Espa�
 - Toda oración lleva verbo: si la primera es un rótulo («Madre Auga, cafetería en Cortegada.»), conviértela en frase.
 - La PRIMERA FRASE se queda diciendo qué es, cómo se llama y en qué población está, en 150 caracteres como mucho.
 - NO añadas ningún dato, plato, cifra ni adjetivo que no esté. No acortes lo que está bien. Conserva los dos párrafos (\\n\\n).
-- «en» y «de» dicen lo mismo que el «es» ya corregido, en inglés y alemán naturales y sin errores de traducción.
+- «en» y «de» dicen lo mismo que el «es» ya corregido, en inglés y alemán naturales y sin errores de traducción. En alemán, los verbos separables van separados («Es bereitet Tapas zu», nunca «Es zubereitet Tapas»), las palabras españolas se traducen (leña de sarmiento es «Rebholz», no «Sarmiento-Holz») y las Islas Baleares son «Balearen».
 
 TEXTOS
 {textos}
