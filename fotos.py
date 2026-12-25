@@ -33,7 +33,7 @@ MODELO = "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/342fdf2f67
 SUMA = "44eece4fe5fe4e0359a88268a327adf758633a1aade3917690b952bef1501f96"
 RUTA = os.path.expanduser("~/modelo_fotos/v.onnx")
 MALAS = ("carta", "cartel", "logo", "icono", "captura", "mapa", "dibujo")   # no son fotos
-IGUALES = 0.95
+IGUALES = 0.97   # con 0,95 daba por repetidas dos vistas distintas del mismo comedor
 MEDIA = np.array([.48145466, .4578275, .40821073])
 DESV = np.array([.26862954, .26130258, .27577711])
 
@@ -111,7 +111,7 @@ def main():
                 o[x["a"]] = [round(sum(q[k] for k in MALAS), 3), round(q["local"], 3), round(float(100 * e[i] @ bonita), 2), c]
             a = [x["a"] for x in f["fotos"]]
             g = e @ e.T
-            items.append({"id": f["id"], "firma": f["firma"], "fotos": o, "iguales": [[a[i], a[j]] for i in range(len(a)) for j in range(i + 1, len(a)) if g[i][j] >= IGUALES]})
+            items.append({"id": f["id"], "firma": f["firma"], "fotos": o, "iguales": [[a[i], a[j], round(float(g[i][j]), 3)] for i in range(len(a)) for j in range(i + 1, len(a)) if g[i][j] >= IGUALES]})
         cod, r = api({"accion": "fotos", "items": items})
         if cod != 200:
             log("No se ha podido entregar:", cod, str(r.get("error", ""))[:80])
