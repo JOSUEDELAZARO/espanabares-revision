@@ -33,6 +33,7 @@ import urllib.parse
 import urllib.request
 import urllib.robotparser
 
+import horario
 import agente  # búsqueda y utilidades compartidas con la revisión
 
 try:
@@ -327,6 +328,20 @@ NO_CARTA = re.compile(r"(vino|wine|bodega|boda|evento|grupo|navidad|regalo|infan
 # 16/12/2026 · Para ENLAZAR la carta se exige más que para mirar sus precios: lo va a pulsar un cliente.
 MAL_ENLACE = re.compile(r"(al[eé]rg|pedido|order|delivery|reserv|blog|noticia|news|evento|event|ticket|blogspot|esdeven|nochevieja|noche-?vieja|reyes|sant-?esteve|valent[ií]n|producto|product|categor|/tag/|"
                         r"grupo|celebra|empresa|catering|franquicia|alojamiento|habitacion|cursos?|trabaja|20(?:0\d|1\d|2[0-4])(?!\d))", re.I)
+# 25/12/2026 · Lo que un local escribe en el botón que lleva a SU carta. Con eso basta, aunque la carta sea una foto y no se lean precios.
+ROTULO_CARTA = re.compile(r"^\W*(?:(?:ver|mira|accede(?:r)?|consulta(?:r)?|descarga(?:r)?|descubre|abrir|see|view|a|al|la|el|nuestra|nuestro|our|full|completa?|the|en|online|digital|pdf|aqui|y|precios|restaurante|de|del)\W+)*"
+                          r"(?:cartas?|c a r t a|menus?(?! (?:del|de|para|infantil|grupo)))(?:\W+(?:completa?|digital|pdf|online|restaurante|del?|la|el|comidas?|platos|espanol|castellano|esp|es|y|precios|20\d\d))*\W*$")
+FECHA_RUTA = re.compile(r"/(?:uploads|files|documents?)/20\d\d/\d\d/", re.I)
+SERVICIO = re.compile(r"(just-?eat|glovo|ubereats|deliveroo|facebook|instagram|tripadvisor|google|whatsapp|wa\.me|youtube|tiktok|twitter|covermanager|thefork|eltenedor|resy|opentable|linktr|t\.me|pinterest|booking)", re.I)
+
+
+COMIDA = re.compile(r"\b(ensalada|croquetas?|patatas|bravas|jamon|queso|pollo|ternera|cerdo|solomillo|entrecot|chuleton|pescado|bacalao|merluza|atun|salmon|pulpo|calamares|gambas|arroz|paella|pasta|pizza|hamburguesa|burger|bocadillo|tostada|tortilla|postres?|tarta|sushi|ramen|tacos|tapas|raciones|entrantes|sopa|huevos)\b")
+
+
+def es_rotulo(t):
+    return bool(ROTULO_CARTA.match(agente._llano(t))) and len(t) < 60
+
+
 OTRO_IDIOMA = re.compile(r"(/(en|de|fr|ca|eu|gl|it|nl|ru)(/|$)|english|deutsch|fran[cç]ais|\b(eng|ing|deu|fra)\b)", re.I)
 
 
@@ -334,24 +349,29 @@ def enlace_carta(vistas):
     """De lo que se ha abierto [(url, texto del enlace, precios, trae la carta en foto o PDF, es PDF)], la que se puede enlazar. '' si ninguna convence."""
     mejor, nota = "", 0
     for u, t, precios, adjunta, pdf in vistas:
-        p = urllib.parse.unquote(urllib.parse.urlparse(u).path)
+        # La carpeta «/uploads/2024/06/» es la fecha en que se subió, no la de la carta: es la que enlaza hoy.
+        limpia = FECHA_RUTA.sub("/", u)
+        p = urllib.parse.unquote(urllib.parse.urlparse(limpia).path)
         s = p + " " + t
-        if MAL_ENLACE.search(u + " " + t) or NO_CARTA.search(s) or OTRO_IDIOMA.search(s) or len(u) > 250 or (not pdf and p.strip("/").count("/") >= 2):
+        rot = es_rotulo(t)
+        if rot and pdf:
+            limpia = re.sub(r"20(?:2[3-9])", "", limpia)
+        if MAL_ENLACE.search(limpia + " " + t) or NO_CARTA.search(s) or OTRO_IDIOMA.search(s) or len(u) > 250 or (not pdf and not rot and p.strip("/").count("/") >= 2):
             continue
-        if not p.strip("/") and not host(u).startswith("carta."):
+        if not p.strip("/") and not host(u).startswith("carta.") and t != "PORTADA":
             continue
         # Una página de su web que se llama «carta» a secas es su carta aunque no ponga precios.
-        adjunta = adjunta or bool(re.search(r"/(la-|nuestra-)?carta(\.html?|\.php)?/?$", p, re.I))
-        carta = bool(re.search(r"\bcartas?\b", s.replace("_", " ").replace("-", " "), re.I))
+        adjunta = adjunta or rot or bool(re.search(r"/(la-|nuestra-)?carta(\.html?|\.php)?/?$", p, re.I))
+        carta = rot or bool(re.search(r"\bcartas?\b", s.replace("_", " ").replace("-", " "), re.I))
         if precios < 6 and not (carta and (adjunta or pdf)):
             continue
-        n = 1 + 4 * carta + 2 * (precios >= 10) - 2 * ("menu del dia" in agente._llano(s.replace("-", " ")))
+        n = (0 if t == "PORTADA" else 1) + 4 * carta + 2 * (precios >= 10) - 2 * ("menu del dia" in agente._llano(s.replace("-", " ")))
         if n > nota:
             mejor, nota = u, n
     return mejor
 
 
-CONTACTO = re.compile(r"(contact|aviso-?legal|legal|privacidad|donde|localizaci|ubicaci|kontakt)", re.I)
+CONTACTO = re.compile(r"(contact|horari|visit(?:a|e)nos|aviso-?legal|legal|privacidad|donde|localizaci|ubicaci|kontakt)", re.I)
 
 
 def enlaces(h, base):
@@ -392,16 +412,25 @@ def leer_local(f, web, portada=None):
         p = urllib.parse.urlparse(u).path.rstrip("/")
         return bool(grupo) and host(u) == mio and p.startswith(grupo + "/") and not p.startswith(mia) and not CARTA.search(p[len(grupo):].replace("-", " "))
     cartas = [u for u in dict.fromkeys(cartas) if u.rstrip("/") != fin.rstrip("/") and not vecina(u)]
-    cartas = sorted(cartas, key=lambda u: (bool(MAL_ENLACE.search(u)), bool(OTRO_IDIOMA.search(u)), "carta" not in u.lower()))[:3]
-    contactos = [u for u, t in en if host(u) == mio and CONTACTO.search(u + " " + t)][:2]
+    rotulos = collections.defaultdict(str)
+    for u, t in en:
+        if not rotulos[u] or (es_rotulo(t) and not es_rotulo(rotulos[u])):
+            rotulos[u] = t
+    cartas += [u for u, t in en if es_rotulo(t) and u not in cartas and u.rstrip("/") != fin.rstrip("/") and not SERVICIO.search(u) and not NO_CARTA.search(u)]
+    cartas = sorted(cartas, key=lambda u: (not es_rotulo(rotulos[u]), bool(MAL_ENLACE.search(FECHA_RUTA.sub("/", u))), bool(OTRO_IDIOMA.search(u)), "carta" not in u.lower()))[:4]
+    contactos = sorted([u for u, t in en if host(u) == mio and CONTACTO.search(u + " " + t)], key=lambda u: not re.search(r"horari|contact|visit|donde", u, re.I))[:3]
     precios, visto, fuente = precios_de(llano_html(h)), [], fin
-    escaneadas, vistas, rotulo = [], [], dict(reversed(en))
+    escaneadas, vistas, rotulo = [], [], rotulos
+    # La carta está en la propia portada (o su web ES la página de la carta).
+    # Con platos a la vista: los precios de las entradas de un espectáculo no son una carta.
+    if len(precios) >= 15 and len(set(COMIDA.findall(agente._llano(llano_html(h))))) >= 5:
+        vistas.append((fin, "PORTADA", len(precios), False, False))
     for u in cartas + contactos:
         if host(u) == mio and not rp.can_fetch(UA, u):
             continue
         if host(u) != mio and not re.search(r"\.pdf(\?|$)", u, re.I):
             # «carta.sudominio.es» o «carta-sudominio.com» también es suya.
-            if mio.split(".")[0] not in host(u) or not robots("{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(u))).can_fetch(UA, u):
+            if (mio.split(".")[0] not in host(u) and (not es_rotulo(rotulos[u]) or SERVICIO.search(u))) or not robots("{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(u))).can_fetch(UA, u):
                 continue
         fu, t, bb = bajar(u, 8_000_000)
         if not fu:
@@ -416,6 +445,9 @@ def leer_local(f, web, portada=None):
                     precios, fuente = v, u
             elif len(x) < 300:
                 escaneadas.append((bb, "application/pdf", u))
+        elif "image" in t:
+            if u in cartas and len(bb) > 40_000 and re.search(r"(carta|menu)", u, re.I):
+                vistas.append((u, rotulo.get(u, ""), 0, True, True))
         elif "html" in t:
             hh = texto_de_bytes(bb, t)
             paginas[fu] = hh
@@ -443,17 +475,24 @@ def leer_local(f, web, portada=None):
               and not re.search(r"profile\.php(?!\?.*\bid=\d)", u)]
         if us:
             r[red] = collections.Counter((re.sub(r"\?.*?\b(id=\d+).*", r"?\1", u) if "profile.php" in u else u.split("?")[0]).rstrip("/") for u in us).most_common(1)[0][0]
-    c = enlace_carta(vistas)
-    if c:
-        r["carta"] = c
     tels = telefonos_de(todo)
     unico = len(tels) <= 2
+    c = enlace_carta(vistas)
+    # Una cadena con la carta de cada local: no se sabe cuál es la de este.
+    if c and not unico and len({u for u, t, *_ in vistas if t and es_rotulo(t) and agente._llano(t) == agente._llano(rotulos[c])}) > 1:
+        CUENTA["carta de otro local de la cadena"] += 1
+        c = ""
+    if c:
+        r["carta"] = c
     if unico and tels and not f.get("telefonos"):
         r["telefono"] = tels[0]
     if unico:
-        s = horario_de(nodos)
-        if s:
-            r["horario"] = s
+        s, escrito = horario_de(nodos), horario.de_texto([llano_html(x) for x in paginas.values()])
+        # Si lo que declara para los buscadores y lo que se lee en la página no coinciden, uno de los dos está viejo: no se pone ninguno.
+        if s and escrito and not horario.iguales(s, escrito):
+            CUENTA["horarios que se contradicen"] += 1
+        elif s or escrito:
+            r["horario"] = escrito or s
         p = punto_de(todo, nodos)
         if p:
             r["lat"], r["lon"] = p

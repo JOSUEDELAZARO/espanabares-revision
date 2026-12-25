@@ -29,7 +29,7 @@ POR_PREGUNTA = 3
 GROQ2 = os.environ.get("GROQ_API_KEY", "").strip()
 CADENA = []
 if c.GEMINI:
-    CADENA += [("gemini", m, c.GEMINI) for m in ("gemini-3.5-flash", "gemini-3.5-flash-lite")]
+    CADENA += [("gemini", m, c.GEMINI) for m in ("gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite")]   # 25/12/2026 · cada uno tiene su cupo gratuito; probados con el encargo real
 for k in (c.GROQ, GROQ2):
     if k:
         CADENA += [("groq", "openai/gpt-oss-120b", k)]   # nada de modelos pequeños: escriben con giros que no son de aquí (12/12/2026)
@@ -69,13 +69,14 @@ PARA QUE LO ENCUENTREN (Google y los buscadores con IA)
 - El texto no puede empezar así, porque ya lo hacen demasiadas fichas (# es el nombre del local): {gastados}.
 - Cada local, distinto: cambia el orden, la construcción y lo que se destaca. Nada de muletillas que salen en todas las fichas («La carta incluye», «El establecimiento cuenta con», «El local dispone de», «La propuesta se centra en», «combina tradición y…»): di el plato o el detalle directamente, con verbos variados. Si es una cadena, habla de ESTE local (su calle, su zona), no de la marca en general.
 - «es»: entre 400 y 900 caracteres en dos párrafos (sepáralos con \\n\\n): primero qué es y su cocina; después el sitio, el ambiente y los servicios. «en» y «de»: la misma información, escrita como la buscaría un inglés o un alemán que viaja, natural y no palabra por palabra; los nombres de los platos españoles se dejan y, si hace falta, se explican. Las tres versiones, completas y acabadas en punto, cada una en su clave y en su idioma; el texto alemán no puede terminar en una partícula suelta («… an.»). En alemán, los verbos separables van separados («bereitet Tapas zu», nunca «zubereitet Tapas») y las palabras españolas se traducen.
+- «platos»: entre tres y seis platos o productos de comida que la web nombra como suyos, primero los que destaca o llama especialidad. En «es», el nombre TAL COMO lo escribe la web (sin precio, sin descripción, 60 caracteres como mucho); en «en» y «de», cómo se dice para que lo entienda un viajero. Nada de bebidas, menús del día, categorías («carnes», «postres») ni platos que no estén en la web: si no nombra ninguno, la lista vacía.
 - «suya»: "si" si la web es de ese local (o de su grupo y habla de él) y es de hostelería; "no" si es de OTRO negocio, está en venta o no tiene que ver. Con "no", deja los textos vacíos.
 - «hay»: "si" si la web da información concreta suficiente; "no" si apenas dice nada. Con "no", deja los textos vacíos.
 
 LOCALES
 {locales}
 
-Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…","en":"…","de":"…"}}]}}"""
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…","en":"…","de":"…","platos":[{{"es":"…","en":"…","de":"…"}}]}}]}}"""
 
 CORRECTOR = lengua.CORRECTOR
 
@@ -156,6 +157,26 @@ def copia(texto, fuente):
     return sum(1 for x in g if " " + x + " " in src) / len(g)
 
 
+GENERICO = re.compile(r"^(carnes?|pescados?|postres?|entrantes?|ensaladas?|tapas|raciones|bebidas?|vinos?|cafes?|cervezas?|cocteles?|desayunos?|menus?|menu .*|platos?.*|bocadillos|hamburguesas|pizzas|pastas?|arroces|mariscos?|sushi|comida.*|cocina.*|especialidad.*|carta.*|cenas?|almuerzos?|meriendas?|aperitivos?|copas?|zumos?|vermu|cava)$")
+
+
+def platos_de(x, fuente):
+    """Los platos que de verdad están escritos en su web, con ese nombre."""
+    src, out = " " + llano(fuente) + " ", []
+    for p in x.get("platos") or []:
+        if not isinstance(p, dict):
+            continue
+        es, en, de = (re.sub(r"\s+", " ", str(p.get(k) or "")).strip(" .,:;-·") for k in ("es", "en", "de"))
+        n = llano(es)
+        if not (4 <= len(es) <= 70) or re.search(r"[€$<>{}\[\]@]|\d{3}|https?:", es + en + de) or " " + n + " " not in src or GENERICO.match(n) or n in [llano(o["es"]) for o in out]:
+            continue
+        # Las webs los ponen en mayúsculas o en minúsculas: solo la primera letra en mayúscula.
+        es = es.lower() if es.isupper() else es
+        es = es[0].upper() + es[1:]
+        out.append({"es": es, "en": (en[:1].upper() + en[1:])[:90] or es, "de": (de[:1].upper() + de[1:])[:90] or es})
+    return out[:6] if len(out) >= 2 else []
+
+
 def cifras_ajenas(texto, f, fuente):
     s = set(re.findall(r"\d+", fuente + " " + json.dumps(f, ensure_ascii=False)))
     return [x for x in re.findall(r"\d+", texto) if x not in s]
@@ -163,7 +184,8 @@ def cifras_ajenas(texto, f, fuente):
 
 # La forma exacta de la respuesta: sin esto, flash-lite mandaba a ratos listas sueltas o saltos de línea sin escapar (13/12/2026)
 FORMA = {"type": "OBJECT", "required": ["fichas"], "properties": {"fichas": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["id", "es", "en", "de"],
-         "properties": {k: {"type": "INTEGER" if k == "id" else "STRING"} for k in ("id", "suya", "hay", "es", "en", "de")}}}}}
+         "properties": dict({k: {"type": "INTEGER" if k == "id" else "STRING"} for k in ("id", "suya", "hay", "es", "en", "de")},
+                               platos={"type": "ARRAY", "items": {"type": "OBJECT", "required": ["es", "en", "de"], "properties": {k: {"type": "STRING"} for k in ("es", "en", "de")}}})}}}}
 
 
 def fichas_de(t):
@@ -359,7 +381,8 @@ def main():
                     if cp > 0.15 or aj:
                         items.append({"id": f["id"], "estado": "rechazado", "motivo": "copia de su web" if cp > 0.15 else "cifra que no está en la web", "ia": r[0]})
                     else:
-                        items.append({"id": f["id"], "estado": "hecho", "es": es, "en": str(x.get("en", "")), "de": str(x.get("de", "")), "ia": r[0]})
+                        items.append({"id": f["id"], "estado": "hecho", "es": es, "en": str(x.get("en", "")), "de": str(x.get("de", "")), "platos": platos_de(x, f["txt"]), "ia": r[0]})
+                        CUENTA["con especialidades"] += bool(items[-1]["platos"])
         cod, r = api({"accion": "textos", "items": items})
         e = collections.Counter((r.get("estados") or {}).values()) if cod == 200 else {"sin entregar": len(items)}
         total.update(e)
