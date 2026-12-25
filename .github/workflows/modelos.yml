@@ -1,0 +1,13 @@
+name: Modelos
+on:
+  push:
+    paths: [modelos.py]
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 modelos.py
+        env:
+          G: ${{ secrets.CAPTA_GEMINI_API_KEY }}
+          Q: ${{ secrets.CAPTA_GROQ_API_KEY }}
