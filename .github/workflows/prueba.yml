@@ -1,0 +1,48 @@
+name: Prueba
+
+# Dos veces por hora: lee lo publicado y dice si vale. Nadie da por bueno su propio trabajo.
+on:
+  push:
+    branches: [prueba]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prueba
+  cancel-in-progress: false
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 36
+    steps:
+      - uses: actions/checkout@v4
+      - name: Corrector guardado
+        id: lt
+        uses: actions/cache@v4
+        with:
+          path: ~/corrector
+          key: languagetool-1
+      - name: Bajar el corrector (solo la primera vez)
+        if: steps.lt.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL --retry 3 -o /tmp/lt.zip https://languagetool.org/download/LanguageTool-stable.zip
+          mkdir -p ~/corrector && unzip -q /tmp/lt.zip -d ~/corrector && rm /tmp/lt.zip
+      - name: Arrancar el corrector
+        run: |
+          cd ~/corrector/LanguageTool-*
+          nohup java -Xmx3g -cp languagetool-server.jar org.languagetool.server.HTTPServer --port 8081 > /tmp/lt.log 2>&1 &
+      - name: Revisor
+        run: python3 prueba_revisor.py
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          API_CLAVE: ${{ secrets.API_CLAVE }}
+          CAPTA_GEMINI_API_KEY: ${{ secrets.CAPTA_GEMINI_API_KEY }}
+          CAPTA_GROQ_API_KEY: ${{ secrets.CAPTA_GROQ_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MINUTOS: "25"
+      - name: Resultado
+        run: |
+          git config user.name prueba && git config user.email prueba@users.noreply.github.com
+          git checkout -q --orphan prueba-resultado && git rm -rq --cached . && git add -f resultado.txt && git commit -q -m resultado && git push -qf origin prueba-resultado
