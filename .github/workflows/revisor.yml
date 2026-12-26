@@ -1,9 +1,9 @@
 name: Revisor final
 
-# Dos veces por hora: lee lo publicado y dice si vale. Nadie da por bueno su propio trabajo.
+# Cuatro salidas por hora, nunca dos a la vez (si una máquina no puede conectar, la siguiente sale pronto): lee lo publicado y dice si vale. Nadie da por bueno su propio trabajo.
 on:
   schedule:
-    - cron: "4,34 * * * *"
+    - cron: "4,19,34,49 * * * *"
   workflow_dispatch:
 
 permissions:

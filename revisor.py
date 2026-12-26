@@ -12,8 +12,10 @@ import collections
 import json
 import os
 import re
+import socket
 import sys
 import time
+import urllib.parse
 
 import agente
 import captador as c
@@ -277,10 +279,25 @@ def carta(u):
     return "muerta" if cod in (404, 410) else ""
 
 
+def llega():
+    """El alojamiento no deja entrar a algunas máquinas de GitHub (26/12: 12 minutos perdidos y la pasada en verde). Se mira antes de empezar."""
+    u = urllib.parse.urlparse(c.URL)
+    for z in range(3):
+        try:
+            socket.create_connection((u.hostname, u.port or 443), timeout=12).close()
+            return True
+        except OSError:
+            time.sleep(8)
+    return False
+
+
 def main():
     if not c.URL or not c.CLAVE or not CUENTAS:
         c.log("Faltan secretos")
         sys.exit(1)
+    if not llega():
+        c.log("SIN PASADA: el alojamiento no contesta a esta máquina. Lo intenta la siguiente.")
+        return
     if not lengua.lista():
         c.log("El corrector no arranca: no se revisa")
         sys.exit(1)
