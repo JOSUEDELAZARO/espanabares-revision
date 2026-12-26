@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""
+Revisor final de españabares.es (se ejecuta en GitHub Actions). Ningún agente da por bueno su propio trabajo: lo lee este.
+
+Pide al servidor fichas publicadas y mira cada una entera: el texto en los tres idiomas (faltas, léxico de España, opiniones, frases vacías),
+si cada frase tiene respaldo en la web del local, si el inglés y el alemán dicen lo mismo, la foto principal, el horario y el enlace a la carta.
+Lo inventado y la foto que no vale los tienen que ver dos IA distintas, y ninguna puede ser la que escribió el texto. El servidor decide qué se hace.
+
+Secretos: API_URL, API_CLAVE, CAPTA_GEMINI_API_KEY y, opcionales, CAPTA_GROQ_API_KEY y GROQ_API_KEY. En los registros (públicos) solo salen números.
+"""
+import collections
+import json
+import os
+import re
+import sys
+import time
+
+import agente
+import captador as c
+import escritor as e
+import lengua
+
+MINUTOS = float(os.environ.get("MINUTOS", "25"))
+LOTE = int(os.environ.get("LOTE", "4"))
+CUENTA = collections.Counter()
+FUERA = set()
+MODELOS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash"]   # al revés que el escritor: así no se quitan el cupo
+
+ENCARGO = """Eres el revisor de españabares.es, un directorio de hostelería de España. Tu trabajo es encontrar fallos en una ficha ya escrita por otro antes de darla por buena. No la mejores ni la reescribas: di qué está mal.
+
+DATOS DE LA FICHA (comprobados)
+{datos}
+
+LO QUE DICE LA WEB DEL LOCAL
+{web}
+
+TEXTO EN CASTELLANO, FRASE A FRASE
+{frases}
+
+TEXTO EN INGLÉS
+{en}
+
+TEXTO EN ALEMÁN
+{de}
+
+QUÉ TIENES QUE MIRAR
+1. «frases»: una entrada por cada frase numerada, con «respaldo»:
+   - "si": todo lo que afirma está en los datos o en la web, aunque sea con otras palabras o se deduzca sin duda.
+   - "no": afirma un hecho concreto (plato, producto, forma de cocinar, terraza, vistas, año, dueños, premio, ambiente, servicio, público) que NO está ni en los datos ni en la web. En «que» copia las palabras exactas que no tienen respaldo.
+   Lo general que se sabe de la población o de la calle no cuenta como inventado. No supongas: busca las palabras antes de decir "no".
+2. «ingles» y «aleman»: "igual" si cuentan lo mismo que el castellano y están enteros en su idioma; "distinto" si falta o sobra información; "otro_idioma" si hay frases en castellano o en otro idioma que no toca (los nombres de platos y de sitios no cuentan).
+3. «pobre»: "si" si el texto valdría para cualquier otro local porque no dice nada concreto de este; "no" si dice algo suyo.
+4. «lenguaje»: fallos de un castellano de España culto: faltas, concordancias, palabras inventadas o traducidas a medias, americanismos, publicidad vacía, opiniones, o llamar «bar» a lo que no lo es. Copia las palabras exactas y di qué pasa. Lista vacía si está bien. No pongas gustos tuyos.
+5. «ajeno»: "si" si el texto o la web hablan de OTRO negocio, o de uno que no es de hostelería; "no" si es este.
+6. «horario»: compara el horario de los datos con el que dé la web: "igual", "otro" o "no_sale". Si es "otro", en «horario_web» copia las palabras exactas de la web.
+7. «cerrado»: "si" solo si la web dice que el local ha cerrado para siempre; si no, "no".
+{foto}
+Responde SOLO el JSON."""
+
+FOTO = """8. La imagen es la foto principal de la ficha. «foto_que»: "local" (interior, terraza, fachada), "plato", "gente", "habitacion", "logo", "cartel", "captura", "paisaje", "producto" u "otro". «foto_vale»: "si" si es una fotografía de un sitio de comer o beber o de su comida; "no" si es un logotipo, un cartel, una captura, un dibujo, una habitación de hotel, un hospital, una oficina o cualquier cosa que no sea de hostelería. «foto_ia»: "si" SOLO si ves fallos claros de imagen generada por ordenador (letras sin sentido, manos o cubiertos deformes, objetos que se funden, sillas imposibles); que sea bonita, retocada o de estudio no es motivo; si no, "no". En «foto_motivo», qué has visto, en pocas palabras.
+"""
+
+FORMA = {"type": "OBJECT", "required": ["frases", "ingles", "aleman", "pobre", "lenguaje", "ajeno", "horario", "cerrado"], "properties": {
+    "frases": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["n", "respaldo"], "properties": {"n": {"type": "INTEGER"}, "respaldo": {"type": "STRING", "enum": ["si", "no"]}, "que": {"type": "STRING"}}}},
+    "ingles": {"type": "STRING", "enum": ["igual", "distinto", "otro_idioma"]}, "aleman": {"type": "STRING", "enum": ["igual", "distinto", "otro_idioma"]},
+    "pobre": {"type": "STRING", "enum": ["si", "no"]}, "lenguaje": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["que", "pasa"], "properties": {"que": {"type": "STRING"}, "pasa": {"type": "STRING"}}}},
+    "ajeno": {"type": "STRING", "enum": ["si", "no"]}, "horario": {"type": "STRING", "enum": ["igual", "otro", "no_sale"]}, "horario_web": {"type": "STRING"}, "cerrado": {"type": "STRING", "enum": ["si", "no"]},
+    "foto_que": {"type": "STRING"}, "foto_vale": {"type": "STRING", "enum": ["si", "no"]}, "foto_ia": {"type": "STRING", "enum": ["si", "no"]}, "foto_motivo": {"type": "STRING"}}}
+
+
+def preguntar(prompt, foto="", no=(), forma=None):
+    """(modelo, json) o None. `no`: los modelos que no pueden contestar esta vez (el que escribió el texto, el que ya ha opinado)."""
+    for m in MODELOS:
+        if m in FUERA or m in no:
+            continue
+        partes = [{"text": prompt}] + ([{"inlineData": {"mimeType": "image/jpeg", "data": foto}}] if foto else [])
+        for intento in range(2):
+            cod, txt = agente.http("https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent",
+                                   {"contents": [{"role": "user", "parts": partes}], "generationConfig": {"temperature": 0, "maxOutputTokens": 12000, "responseMimeType": "application/json", "responseSchema": forma or FORMA}},
+                                   {"x-goog-api-key": c.GEMINI}, timeout=150)
+            if cod == 200:
+                try:
+                    j = json.loads(txt)
+                    r = json.loads("".join(p.get("text", "") for p in j["candidates"][0]["content"]["parts"]), strict=False)
+                    CUENTA["preguntas " + m] += 1
+                    time.sleep(4)
+                    return m, r
+                except Exception:
+                    CUENTA["respuesta que no vale " + m] += 1
+                    break
+            CUENTA["HTTP {} {}".format(cod, m)] += 1
+            if cod == 429 and not re.search(r"per ?day|RPD", txt, re.I) and not intento:
+                time.sleep(35)
+                continue
+            if cod in (401, 403, 404, 429):
+                FUERA.add(m)
+            break
+    return None
+
+
+def frases_de(t):
+    return [x.strip() for x in re.split(r"(?<=[.!?…])\s+(?=[A-ZÁÉÍÓÚÑ¿¡«\"0-9])|\n+", t or "") if x.strip()]
+
+
+CASTELLANO = re.compile(r"(?i)\b(el|los|las|una|con|para|que|del|también|donde|su|sus|está|sirve|cocina|carta)\b")
+
+
+def en_castellano(t):
+    """Frases enteras sin traducir dentro del inglés o del alemán."""
+    return [x for x in frases_de(t) if len(x.split()) >= 6 and len(CASTELLANO.findall(x)) / len(x.split()) > 0.30]
+
+
+def segundo(f, dudosas, web, no):
+    """Otra IA mira solo las frases que la primera ha señalado. Devuelve las que también a ella le parecen sin respaldo, o None si no contesta nadie."""
+    r = preguntar("""Comprueba si estas afirmaciones sobre el local «{}» tienen respaldo. Para cada una, busca en los datos y en la web las palabras que la sostienen, aunque estén dichas de otra manera, en otro idioma o se deduzcan sin duda.
+«respaldo»: "si" (y en «que» copia las palabras que la sostienen) o "no" (no hay nada que la sostenga).
+
+DATOS
+{}
+
+WEB
+{}
+
+AFIRMACIONES
+{}
+
+Responde SOLO el JSON.""".format(f["nombre"], datos(f), web, "\n".join("{}. {} (se duda de: «{}»)".format(n, x, q) for n, x, q in dudosas)), no=no,
+                  forma={"type": "OBJECT", "required": ["frases"], "properties": {"frases": FORMA["properties"]["frases"]}})
+    if not r:
+        return None
+    return {int(x["n"]) for x in r[1].get("frases") or [] if isinstance(x, dict) and x.get("respaldo") == "no"}
+
+
+def segunda_foto(f, no):
+    r = preguntar("Mira esta imagen: es la foto principal de «{}» ({}) en un directorio de hostelería.\n{}\nResponde SOLO el JSON.".format(f["nombre"], f["tipo"], FOTO), f["foto"], no,
+                  {"type": "OBJECT", "required": ["foto_que", "foto_vale", "foto_ia", "foto_motivo"], "properties": {k: FORMA["properties"][k] for k in ("foto_que", "foto_vale", "foto_ia", "foto_motivo")}})
+    return r[1] if r else None
+
+
+def datos(f):
+    return json.dumps({k: f[k] for k in ("nombre", "tipo", "cocina", "direccion", "zona", "ciudad", "provincia", "horario", "servicios", "platos") if f.get(k)}, ensure_ascii=False)
+
+
+def revisar(f, leer=None):
+    """El veredicto de una ficha, listo para el servidor."""
+    o = {"id": f["id"], "firma": f["firma"], "fallos": {}, "foto": "", "carta": "", "horario": ""}
+    web, est = "", "sin_web"
+    if f.get("web"):
+        est, web = (leer or e.leer)(f)
+    propio = f.get("propio")
+    if propio and est != "ok":
+        return dict(o, sin_prueba=1)
+    todo = " ".join([web, datos(f)])
+    if propio:
+        # 1 · Lo que no necesita IA
+        mal = lengua.faltas(f["es"], todo)
+        op = [x for x in mal if x.endswith("(opinión)")]
+        lx = [x for x in mal if x.endswith("(léxico)")]
+        fa = [x for x in mal if x not in op and x not in lx]
+        for k, v in (("faltas", fa), ("vocabulario", lx), ("opinion", op)):
+            if v:
+                o["fallos"][k] = "; ".join(v)[:120]
+        for k in ("en", "de"):
+            x = en_castellano(f[k])
+            if x:
+                o["fallos"]["idioma_" + k] = x[0][:80]
+        cf = e.cifras_ajenas(f["es"], f, web)
+        if cf:
+            o["fallos"]["inventado"] = "cifra sin respaldo: " + ", ".join(cf)[:60]
+        if e.copia(f["es"], web) > 0.15:
+            o["fallos"]["copiado"] = "frases de su web"
+    if not propio and not f.get("foto") and not (f.get("horario") and web):
+        return o
+    # 2 · La IA, que no puede ser la que lo escribió
+    fr = frases_de(f["es"]) if propio else []
+    escribio = (f.get("ia") or "").strip()
+    r = preguntar(ENCARGO.format(datos=datos(f), web=web or "(sin web)", frases="\n".join("{}. {}".format(i + 1, x) for i, x in enumerate(fr)) or "(la ficha no tiene texto propio: deja «frases» y «lenguaje» vacías)",
+                                 en=f["en"] if propio else "(nada)", de=f["de"] if propio else "(nada)", foto=FOTO if f.get("foto") else ""), f.get("foto") or "", (escribio,))
+    if not r:
+        return {"id": f["id"], "firma": f["firma"], "libera": 1}
+    m, j = r
+    o["ia"] = m
+    if propio:
+        dud = [(int(x["n"]), fr[int(x["n"]) - 1], str(x.get("que") or "")) for x in j.get("frases") or [] if isinstance(x, dict) and x.get("respaldo") == "no" and 1 <= int(x.get("n") or 0) <= len(fr)]
+        if dud:
+            s = segundo(f, dud, web, (escribio, m))
+            if s is None:
+                return {"id": f["id"], "firma": f["firma"], "libera": 1}
+            CUENTA["dudas"] += len(dud)
+            CUENTA["dudas confirmadas"] += len([1 for d in dud if d[0] in s])
+            x = [q or t[:60] for n, t, q in dud if n in s]
+            o["frases_mal"] = sorted(s)
+            if x:
+                o["fallos"]["inventado"] = "; ".join(x)[:160]
+        for k, v in (("en", j.get("ingles")), ("de", j.get("aleman"))):
+            if v == "otro_idioma" and (en_castellano(f[k]) or len(CASTELLANO.findall(f[k])) > 8):
+                o["fallos"].setdefault("idioma_" + k, "no está entero en su idioma")
+            elif v in ("distinto", "otro_idioma"):
+                o["fallos"].setdefault("distinto_" + k, "no cuenta lo mismo que el castellano")
+        if j.get("pobre") == "si":
+            o["fallos"]["pobre"] = "no dice nada propio del local"
+        if j.get("ajeno") == "si":
+            o["fallos"]["ajeno"] = "habla de otro negocio"
+        # Lo que dice la IA del lenguaje solo cuenta si las palabras están de verdad en el texto
+        lg = [x for x in j.get("lenguaje") or [] if isinstance(x, dict) and len(str(x.get("que") or "")) > 2 and str(x["que"]).strip("«»\"' .") in f["es"]]
+        if len(lg) >= 2 and "faltas" not in o["fallos"]:
+            o["fallos"]["faltas"] = "; ".join("«{}»: {}".format(x["que"], x.get("pasa")) for x in lg)[:160]
+    if f.get("foto") and (j.get("foto_vale") == "no" or j.get("foto_ia") == "si"):
+        s = segunda_foto(f, (m,))
+        if s is None:
+            return {"id": f["id"], "firma": f["firma"], "libera": 1}
+        if (j.get("foto_vale") == "no" and s.get("foto_vale") == "no") or (j.get("foto_ia") == "si" and s.get("foto_ia") == "si"):
+            o["foto"], o["foto_motivo"] = "no", ("hecha por ordenador: " if j.get("foto_ia") == "si" and s.get("foto_ia") == "si" else str(s.get("foto_que")) + ": ") + str(s.get("foto_motivo") or "")[:90]
+        CUENTA["fotos dudosas"] += 1
+    hw = str(j.get("horario_web") or "")
+    if f.get("horario") and j.get("horario") == "otro" and len(re.findall(r"\d", hw)) >= 2 and e.llano(hw) and e.llano(hw) in e.llano(web):
+        o["horario"] = "otro"
+    if j.get("cerrado") == "si":
+        o["cerrado"] = 1
+    return o
+
+
+def carta(u):
+    """ok | muerta | '' si no se sabe."""
+    if not u:
+        return ""
+    fin, tipo, b = c.bajar(u)
+    if fin:
+        return "ok"
+    cod, _ = agente.http(u, None, {"Range": "bytes=0-2000"}, timeout=20)
+    return "muerta" if cod in (404, 410) else ""
+
+
+def main():
+    if not c.URL or not c.CLAVE or not c.GEMINI:
+        c.log("Faltan secretos")
+        sys.exit(1)
+    if not lengua.lista():
+        c.log("El corrector no arranca: no se revisa")
+        sys.exit(1)
+    fin, total, motivos, fallos = time.time() + MINUTOS * 60, collections.Counter(), collections.Counter(), 0
+    while time.time() < fin - 150 and len([m for m in MODELOS if m not in FUERA]) >= 2:   # con uno solo no hay segunda opinión
+        cod, r = e.api({"accion": "revisor_lote", "n": LOTE})
+        fichas = r.get("fichas") or []
+        if cod != 200 or not fichas:
+            c.log("Sin lote:", cod, "" if cod == 200 else str(r.get("error", ""))[:60])
+            fallos += 1
+            if cod == 200 or fallos > 3:
+                break
+            time.sleep(60)
+            continue
+        items = []
+        for f in fichas:
+            try:
+                x = revisar(f) if time.time() < fin else {"id": f["id"], "firma": f["firma"], "libera": 1}
+                if not x.get("libera"):
+                    x["carta"] = carta(f.get("carta"))
+            except Exception as ex:
+                CUENTA["error " + type(ex).__name__] += 1
+                x = {"id": f["id"], "firma": f["firma"], "libera": 1}
+            motivos.update((x.get("fallos") or {}).keys())
+            items.append(x)
+        cod, r = e.api({"accion": "revisor", "items": items})
+        total.update(r.get("hecho") or {} if cod == 200 else {"sin entregar": len(items)})
+        if all(x.get("libera") for x in items):   # nadie contesta: se deja para la pasada siguiente
+            break
+    c.log("TOTAL:", dict(total), "· fallos:", dict(motivos), "·", dict(CUENTA))
+    sys.stdout.flush()
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()
