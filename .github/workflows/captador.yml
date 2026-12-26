@@ -19,7 +19,7 @@ jobs:
       group: captador-${{ matrix.modo }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 42
     steps:
       - uses: actions/checkout@v4
       - run: pip install --quiet pypdf

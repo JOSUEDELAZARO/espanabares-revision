@@ -306,7 +306,8 @@ def main():
         cod, r = e.api({"accion": "revisor_lote", "n": LOTE})
         fichas = r.get("fichas") or []
         if cod != 200 or not fichas:
-            c.log("Sin lote:", cod, "" if cod == 200 else str(r.get("error", ""))[:60])
+            x = str(r.get("error", ""))
+            c.log("Sin lote:", cod, "el servidor dice que no queda ninguna" if "fichas" in r else "el alojamiento ha respondido con una página" if "<html" in x.lower() or "<!doc" in x.lower() else "respuesta ilegible de {} letras".format(len(x)) if cod == 200 else x[:60])
             fallos += 1
             if cod == 200 or fallos > 3:
                 break
