@@ -25,6 +25,10 @@ LOTE = int(os.environ.get("LOTE", "4"))
 CUENTA = collections.Counter()
 FUERA = set()
 MODELOS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash"]   # al revés que el escritor: así no se quitan el cupo
+OTRAS = [(n, u, k) for n, u, k in (("groq-1", "https://api.groq.com/openai/v1/chat/completions", c.GROQ), ("cerebras", "https://api.cerebras.ai/v1/chat/completions", agente.CEREBRAS_KEY),
+                                   ("groq-2", "https://api.groq.com/openai/v1/chat/completions", e.GROQ2)) if k]
+CLAVES = {n: (u, k) for n, u, k in OTRAS}
+
 
 ENCARGO = """Eres el revisor de españabares.es, un directorio de hostelería de España. Tu trabajo es encontrar fallos en una ficha ya escrita por otro antes de darla por buena. No la mejores ni la reescribas: di qué está mal.
 
@@ -68,10 +72,42 @@ FORMA = {"type": "OBJECT", "required": ["frases", "ingles", "aleman", "pobre", "
     "foto_que": {"type": "STRING"}, "foto_vale": {"type": "STRING", "enum": ["si", "no"]}, "foto_ia": {"type": "STRING", "enum": ["si", "no"]}, "foto_motivo": {"type": "STRING"}}}
 
 
+def otra(m, prompt, forma):
+    """gpt-oss-120b en Groq o Cerebras: de otra casa que las de Google, así que opina de verdad aparte. No ve fotos."""
+    casa, clave = CLAVES[m]
+    k = [x for x, v in forma["properties"].items() if not x.startswith("foto")]
+    pide = "\n\nEl JSON lleva exactamente estas claves: " + ", ".join(k) + ". " + ("«frases» es una lista de objetos {\"n\": número, \"respaldo\": \"si\" o \"no\", \"que\": \"…\"}. " if "frases" in k else "") + ("«lenguaje» es una lista de objetos {\"que\": \"…\", \"pasa\": \"…\"}." if "lenguaje" in k else "")
+    for intento in range(3):
+        cod, txt = agente.http(casa, {"model": "openai/gpt-oss-120b" if "groq" in casa else "gpt-oss-120b", "temperature": 0, "max_tokens": 3500, "reasoning_effort": "low", "response_format": {"type": "json_object"},
+                                      "messages": [{"role": "user", "content": prompt + pide}]}, {"Authorization": "Bearer " + clave}, timeout=120)
+        if cod == 200:
+            try:
+                r = json.loads(json.loads(txt)["choices"][0]["message"]["content"], strict=False)
+                if all(x in r for x in forma["required"] if not x.startswith("foto")):
+                    CUENTA["preguntas " + m] += 1
+                    return r
+            except Exception:
+                pass
+            CUENTA["respuesta que no vale " + m] += 1
+            return None
+        CUENTA["HTTP {} {}".format(cod, m)] += 1
+        if cod == 429 and not re.search(r"per ?day|\bTPD\b|\bRPD\b", txt, re.I) and intento < 2:
+            time.sleep(40)
+            continue
+        if cod in (401, 403, 404, 413, 429):
+            FUERA.add(m)
+        return None
+
+
 def preguntar(prompt, foto="", no=(), forma=None):
     """(modelo, json) o None. `no`: los modelos que no pueden contestar esta vez (el que escribió el texto, el que ya ha opinado)."""
-    for m in MODELOS:
+    for m in MODELOS + ([] if foto else [g[0] for g in OTRAS]):
         if m in FUERA or m in no:
+            continue
+        if m in CLAVES:
+            x = otra(m, prompt, forma or FORMA)
+            if x:
+                return m, x
             continue
         partes = [{"text": prompt}] + ([{"inlineData": {"mimeType": "image/jpeg", "data": foto}}] if foto else [])
         for intento in range(2):
@@ -89,6 +125,8 @@ def preguntar(prompt, foto="", no=(), forma=None):
                     CUENTA["respuesta que no vale " + m] += 1
                     break
             CUENTA["HTTP {} {}".format(cod, m)] += 1
+            for q in re.findall(r'"quotaId":\s*"(\w+)"[^}]*?"quotaValue":\s*"(\d+)"', txt, re.S) + [(a, b) for b, a in re.findall(r'"quotaValue":\s*"(\d+)"[^}]*?"quotaId":\s*"(\w+)"', txt, re.S)]:
+                CUENTA["cupo {} {}".format("dia" if "PerDay" in q[0] else "minuto", m)] = int(q[1])
             if cod == 429 and not re.search(r"per ?day|RPD", txt, re.I) and not intento:
                 time.sleep(35)
                 continue
