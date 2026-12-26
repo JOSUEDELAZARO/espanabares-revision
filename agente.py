@@ -389,7 +389,10 @@ def responder(prompt_base, fuentes_corto, fuentes_largo, urls, excepto=None):
 def confirmar(f, rev, fuentes_corto, fuentes_largo, urls, prov_lector):
     q = ("Eres un verificador. Con lo que digan las páginas de abajo (NO de memoria), dime si el negocio «{n}» de {c} ({p}){d} "
          "es un local de hostelería abierto al público (bar, restaurante, cafetería, pub, heladería, pizzería… donde se come o se bebe) "
-         "y si ha cerrado definitivamente.\n{{{{FUENTES}}}}\n"
+         "y si ha cerrado definitivamente. NO son hostelería, aunque el directorio los llame «restaurante» o «bar»: bancos y cajas, aseguradoras, "
+         "oficinas, comedores de empresa o de colegio, bancos de alimentos, locutorios, tiendas y supermercados, gasolineras, gimnasios, talleres, "
+         "agencias de viajes o de despedidas; un club o un alojamiento, solo «si» cuando las páginas digan que tiene bar o restaurante abierto a "
+         "cualquiera.\n{{{{FUENTES}}}}\n"
          "Responde SOLO este JSON: {{\"hosteleria\": \"si\" | \"no\" | \"nose\", \"cerrado_definitivamente\": \"si\" | \"no\" | \"nose\", "
          "\"prueba\": \"https://… página que lo demuestra\"}}. «cerrado_definitivamente» solo «si» si una fuente fiable lo dice expresamente."
          ).format(n=f["nombre"], c=f["ciudad"], p=f["provincia"], d=(", " + f["direccion"]) if f["direccion"] else "")
