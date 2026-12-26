@@ -28,6 +28,7 @@ MODELOS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-pre
 OTRAS = [(n, u, k) for n, u, k in (("groq-1", "https://api.groq.com/openai/v1/chat/completions", c.GROQ), ("cerebras", "https://api.cerebras.ai/v1/chat/completions", agente.CEREBRAS_KEY),
                                    ("groq-2", "https://api.groq.com/openai/v1/chat/completions", e.GROQ2)) if k]
 CLAVES = {n: (u, k) for n, u, k in OTRAS}
+CUENTAS = [k for k in (c.GEMINI, agente.GEMINI_KEY) if k]   # la segunda es la del revisor de datos: así no depende solo de la del escritor
 
 
 ENCARGO = """Eres el revisor de españabares.es, un directorio de hostelería de España. Tu trabajo es encontrar fallos en una ficha ya escrita por otro antes de darla por buena. No la mejores ni la reescribas: di qué está mal.
@@ -78,31 +79,33 @@ def otra(m, prompt, forma):
     k = [x for x, v in forma["properties"].items() if not x.startswith("foto")]
     pide = "\n\nEl JSON lleva exactamente estas claves: " + ", ".join(k) + ". " + ("«frases» es una lista de objetos {\"n\": número, \"respaldo\": \"si\" o \"no\", \"que\": \"…\"}. " if "frases" in k else "") + ("«lenguaje» es una lista de objetos {\"que\": \"…\", \"pasa\": \"…\"}." if "lenguaje" in k else "")
     for intento in range(3):
-        cod, txt = agente.http(casa, {"model": "openai/gpt-oss-120b" if "groq" in casa else "gpt-oss-120b", "temperature": 0, "max_tokens": 3500, "reasoning_effort": "low", "response_format": {"type": "json_object"},
+        cod, txt = agente.http(casa, {"model": "openai/gpt-oss-120b" if "groq" in casa else "gpt-oss-120b", "temperature": 0, "max_tokens": 2600, "reasoning_effort": "low", "response_format": {"type": "json_object"},
                                       "messages": [{"role": "user", "content": prompt + pide}]}, {"Authorization": "Bearer " + clave}, timeout=120)
         if cod == 200:
             try:
-                r = json.loads(json.loads(txt)["choices"][0]["message"]["content"], strict=False)
+                ch = json.loads(txt)["choices"][0]
+                r = json.loads(ch["message"]["content"] or "{}", strict=False)
+                CUENTA["{} fin={} faltan={}".format(m, ch.get("finish_reason"), ",".join(x for x in forma["required"] if not x.startswith("foto") and x not in r) or "-")] += 1
                 if all(x in r for x in forma["required"] if not x.startswith("foto")):
                     CUENTA["preguntas " + m] += 1
                     return r
-            except Exception:
-                pass
+            except Exception as ex:
+                CUENTA["{} {}".format(m, type(ex).__name__)] += 1
             CUENTA["respuesta que no vale " + m] += 1
             return None
         CUENTA["HTTP {} {}".format(cod, m)] += 1
         if cod == 429 and not re.search(r"per ?day|\bTPD\b|\bRPD\b", txt, re.I) and intento < 2:
             time.sleep(40)
             continue
-        if cod in (401, 403, 404, 413, 429):
+        if cod in (401, 403, 404, 429):   # el 413 es que esta ficha no le cabe: la siguiente, quizá sí
             FUERA.add(m)
         return None
 
 
 def preguntar(prompt, foto="", no=(), forma=None):
     """(modelo, json) o None. `no`: los modelos que no pueden contestar esta vez (el que escribió el texto, el que ya ha opinado)."""
-    for m in MODELOS + ([] if foto else [g[0] for g in OTRAS]):
-        if m in FUERA or m in no:
+    for m, n in [(m, n) for n in range(len(CUENTAS)) for m in MODELOS] + ([] if foto else [(g[0], 0) for g in OTRAS]):
+        if (m, n) in FUERA or m in FUERA or m in no or (m in CLAVES and any(x in CLAVES or x.startswith("openai") for x in no if x)):   # las tres últimas son el mismo modelo: no se dan la razón entre ellas
             continue
         if m in CLAVES:
             x = otra(m, prompt, forma or FORMA)
@@ -113,7 +116,7 @@ def preguntar(prompt, foto="", no=(), forma=None):
         for intento in range(2):
             cod, txt = agente.http("https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent",
                                    {"contents": [{"role": "user", "parts": partes}], "generationConfig": {"temperature": 0, "maxOutputTokens": 12000, "responseMimeType": "application/json", "responseSchema": forma or FORMA}},
-                                   {"x-goog-api-key": c.GEMINI}, timeout=150)
+                                   {"x-goog-api-key": CUENTAS[n]}, timeout=150)
             if cod == 200:
                 try:
                     j = json.loads(txt)
@@ -131,7 +134,7 @@ def preguntar(prompt, foto="", no=(), forma=None):
                 time.sleep(35)
                 continue
             if cod in (401, 403, 404, 429):
-                FUERA.add(m)
+                FUERA.add((m, n))
             break
     return None
 
@@ -186,6 +189,13 @@ def revisar(f, leer=None):
     if f.get("web"):
         est, web = (leer or e.leer)(f)
     propio = f.get("propio")
+    if propio:
+        for k in ("en", "de"):
+            x = en_castellano(f[k])
+            if x:
+                o["fallos"]["idioma_" + k] = x[0][:80]
+        if o["fallos"]:
+            return dict(o, ia="reglas")
     if propio and est != "ok":
         return dict(o, sin_prueba=1)
     todo = " ".join([web, datos(f)])
@@ -198,15 +208,13 @@ def revisar(f, leer=None):
         for k, v in (("faltas", fa), ("vocabulario", lx), ("opinion", op)):
             if v:
                 o["fallos"][k] = "; ".join(v)[:120]
-        for k in ("en", "de"):
-            x = en_castellano(f[k])
-            if x:
-                o["fallos"]["idioma_" + k] = x[0][:80]
         cf = e.cifras_ajenas(f["es"], f, web)
         if cf:
             o["fallos"]["inventado"] = "cifra sin respaldo: " + ", ".join(cf)[:60]
         if e.copia(f["es"], web) > 0.15:
             o["fallos"]["copiado"] = "frases de su web"
+        if o["fallos"]:   # ya se sabe que está mal: no se gasta IA, vuelve cuando esté reescrita
+            return dict(o, ia="reglas")
     if not propio and not f.get("foto") and not (f.get("horario") and web):
         return o
     # 2 · La IA, que no puede ser la que lo escribió
@@ -270,14 +278,14 @@ def carta(u):
 
 
 def main():
-    if not c.URL or not c.CLAVE or not c.GEMINI:
+    if not c.URL or not c.CLAVE or not CUENTAS:
         c.log("Faltan secretos")
         sys.exit(1)
     if not lengua.lista():
         c.log("El corrector no arranca: no se revisa")
         sys.exit(1)
     fin, total, motivos, fallos = time.time() + MINUTOS * 60, collections.Counter(), collections.Counter(), 0
-    while time.time() < fin - 150 and len([m for m in MODELOS if m not in FUERA]) >= 2:   # con uno solo no hay segunda opinión
+    while time.time() < fin - 150 and len({m for m in MODELOS for n in range(len(CUENTAS)) if (m, n) not in FUERA} | ({"oss"} if [m for m in CLAVES if m not in FUERA] else set())) >= 2:   # con uno solo no hay segunda opinión
         cod, r = e.api({"accion": "revisor_lote", "n": LOTE})
         fichas = r.get("fichas") or []
         if cod != 200 or not fichas:
