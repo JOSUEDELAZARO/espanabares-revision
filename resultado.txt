@@ -1,0 +1,21 @@
+MAL 11 espera=inventado sale=sin_prueba frases=  {}
+OK  12 espera=inventado sale=distinto_de,distinto_en,inventado frases=[5] gemini-3.1-flash-lite {"inventado": "Los sábados por la noche hay conciertos de jazz en la azotea.", "distinto_en": "no cuenta lo mismo que el castellano", "distinto_de": "no cuenta lo mismo que el castellano"}
+OK  13 espera=idioma_de sale=idioma_de frases= gemini-3.1-flash-lite {"idioma_de": "no está entero en su idioma"}
+MAL 14 espera=faltas sale=sin_prueba frases=  {}
+MAL 15 espera=ajeno|inventado sale=faltas frases= reglas {"faltas": "gnocchis (MORFOLOGIK_RULE_ES/TYPOS); spaghetti (MORFOLOGIK_RULE_ES/TYPOS); ponzu (MORFOLOGIK_RULE_ES/TYPOS); calzone (MO"}
+OK  16 espera=pobre sale=distinto_de,distinto_en,faltas,inventado,pobre frases=[2, 3] gemini-3.1-flash-lite {"inventado": "cocina cuidada y un ambiente agradable para comer o cenar en cualquier momento; atiende a parejas, familias y grupos", "distinto_en": "no cuenta lo mismo que el castellano", "distinto_de": "no cuenta lo mismo que el castellano", "pobre": "no dic
+OK  17 espera=foto sale=distinto_de,distinto_en,foto frases= gemini-3.1-flash-lite {"distinto_en": "no cuenta lo mismo que el castellano", "distinto_de": "no cuenta lo mismo que el castellano"}logo: Es un logotipo gráfico con un círculo rojo y texto.
+OK  18 espera=opinion sale=opinion frases= reglas {"opinion": "muy recomendable (opinión); no defrauda (opinión); relación calidad-precio (opinión)"}
+OK  19 espera=distinto_en sale=distinto_de,distinto_en,inventado frases=[2] gemini-3.1-flash-lite {"inventado": "sobrasada ibérica", "distinto_en": "no cuenta lo mismo que el castellano", "distinto_de": "no cuenta lo mismo que el castellano"}
+OK   1 espera=- sale=- frases= gemini-3.1-flash-lite {}
+MAL  2 espera=- sale=sin_prueba frases=  {}
+OK   3 espera=- sale=- frases= gemini-3-flash-preview {}
+MAL  4 espera=- sale=sin_prueba frases=  {}
+MAL  5 espera=- sale=distinto_de,distinto_en frases= gemini-3.1-flash-lite {"distinto_en": "no cuenta lo mismo que el castellano", "distinto_de": "no cuenta lo mismo que el castellano"}
+MAL  6 espera=- sale=foto frases= gemini-3.1-flash-lite {}paisaje: Templos hindúes coloridos
+OK   7 espera=- sale=- frases= gemini-3.1-flash-lite {}
+OK   8 espera=- sale=- frases= gemini-3.1-flash-lite {}
+MAL  9 espera=- sale=distinto_de,distinto_en,foto frases= gemini-3.1-flash-lite {"distinto_en": "no cuenta lo mismo que el castellano", "distinto_de": "no cuenta lo mismo que el castellano"}paisaje: Vista panorámica de la costa y una playa desde lo que parece ser una terraza.
+MAL 10 espera=- sale=inventado frases=[2] gemini-3.1-flash-lite {"inventado": "sobrasada ibérica"}
+{'preguntas gemini-3.1-flash-lite': 12, 'HTTP 429 gemini-3.5-flash-lite': 2, 'HTTP 429 gemini-3-flash-preview': 1, 'HTTP 429 gemini-3.5-flash': 1, 'preguntas gemini-3.5-flash-lite': 2, 'dudas': 6, 'dudas confirmadas': 5, 'HTTP 429 gemini-3.1-flash-lite': 1, 'preguntas gemini-3-flash-preview': 6, 'fotos dudosas': 3, 'HTTP 0 gemini-3.1-flash-lite': 1}
+396 s
