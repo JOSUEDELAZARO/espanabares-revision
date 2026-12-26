@@ -591,7 +591,14 @@ def buscar_web(f, fin, con_buscador):
     with PUERTA_BUSCA:
         if time.time() > fin:
             return "", None
-        motor, urls, fiable = agente.buscar(" ".join((f["nombre"], f["ciudad"], "restaurante" if len(palabras(f)) < 2 else "")).strip())
+        calle = re.sub(r"^\s*(c/|cl\.?|c\.)\s*", "", re.split(r",|\bnº", f.get("direccion") or "")[0], flags=re.I)[:50]
+        agente.REDES.clear()
+        motor, urls, fiable = agente.buscar(" ".join((f["nombre"], calle, f["ciudad"], "restaurante" if len(palabras(f)) < 2 else "")).strip())
+        for u, t in agente.REDES.items():
+            k = "instagram" if "instagram." in u.lower() else "facebook"
+            if not f.get(k) and red_suya(f, u, t):
+                f[k] = u.split("?")[0] if "profile.php" not in u else u
+                CUENTA[k + "_por_buscador"] += 1
         if not urls and not fiable and GROQ:
             urls, _, _ = agente.buscar_ia(f)
             motor = "groq"
@@ -611,6 +618,30 @@ def buscar_web(f, fin, con_buscador):
     return "", None
 
 
+def red_suya(f, u, texto):
+    """El perfil es de ESTE local si su cuenta o su título llevan todo lo que distingue su nombre, y el texto dice su población, su calle o su teléfono."""
+    if not re.match(r"^https?://(?:[a-z0-9-]+\.)*(?:facebook\.com/(?!(?:watch|groups|events|photo|share|story|sharer|hashtag|marketplace|reel|permalink)\b)|"
+                    r"instagram\.com/(?!(?:p|reel|reels|tv|stories|explore)/))[^/?#]+", u, re.I):
+        return False
+    if re.search(r"/(posts|videos|photos|reels?|permalink|events|reviews)(/|$)", u):
+        return False
+    pal = palabras(f)
+    t = " " + agente._llano(texto) + " "
+    # Solo el título propio del perfil: «Visita Burgos: desayuna en Pannus» habla de Pannus, no es Pannus.
+    cabeza = " " + agente._llano(re.split(r"\s[-–—|·]\s|[|:(@]", texto.strip())[0][:120]) + " "
+    cuenta = re.sub(r"[^a-z0-9]", "", agente._llano(urllib.parse.unquote(urllib.parse.urlparse(u).path)))
+    if not pal or not all(" " + w + " " in cabeza or (len(w) >= 4 and w in cuenta) for w in pal):
+        return False
+    if any(x[-9:] in re.sub(r"\D", "", texto) for x in f.get("telefonos", []) if len(x) >= 9):
+        return True
+    pob = agente._llano(f.get("ciudad") or "").strip()
+    if len(pob) >= 3 and (" " + pob + " " in t or (len(pob) >= 5 and pob.replace(" ", "") in cuenta)):
+        # Un nombre de una sola palabra («Cesar», «Mirador») y la ciudad no bastan: hace falta además su oficio.
+        return len(pal) > 1 or bool(agente.HOSTELERIA.search(texto))
+    calle = [w for w in agente._llano(re.sub(r"[\d,].*$", "", f.get("direccion") or "")).split() if len(w) >= 5 and w not in ("calle", "carrer", "avenida", "plaza", "paseo", "avinguda")]
+    return len(calle) > 0 and all(" " + w + " " in t for w in calle)
+
+
 PUERTA_BUSCA = threading.Semaphore(1)
 PLATAFORMA = re.compile(r"(tripadvisor|thefork|eltenedor|facebook|instagram|restaurantguru|paginasamarillas|yelp|foursquare|guiarepsol|michelin|minube|"
                         r"booking|glovo|justeat|just-eat|ubereats|deliveroo|infobel|einforma|axesor|empresite|cylex|11870|qdq|tiktok|twitter|x\.com|youtube|"
@@ -627,15 +658,20 @@ def procesar(f, fin):
             if not palabras(f):
                 return {"id": f["id"], "estado": "nada"}
             web, portada = buscar_web(f, fin, buscable)
+            redes = {k: f[k] for k in ("instagram", "facebook") if f.get(k)}
             if web is None:
                 return {"id": f["id"], "estado": "dominio"}  # buscadores cortados: espera turno
             if not web:
-                # Sin teléfono no se puede comprobar lo que salga de un buscador: no espera turno.
-                return {"id": f["id"], "estado": "nada" if buscable or not f.get("telefonos") else "dominio"}
+                if redes:
+                    return dict(redes, id=f["id"], estado="hecha", fuente="buscador")
+                # 26/12/2026 · También las que no tienen teléfono, si tienen calle, esperan turno para el buscador.
+                return {"id": f["id"], "estado": "nada" if buscable or not (f.get("telefonos") or f.get("direccion")) else "dominio"}
             r = leer_local(f, web, portada)
             if r is None:
                 r = {}
             r["web"] = web
+            for k, v in redes.items():
+                r[k] = r.get(k) or v
         if r is None:
             h = urllib.parse.urlparse(f["web"] if "//" in f["web"] else "//" + f["web"]).hostname or ""
             return {"id": f["id"], "estado": "caida" if resuelve(h) or not resuelve("www.google.com") else "muerta"}
@@ -690,7 +726,7 @@ def main():
         puso.update(r.get("puso") or {})
         e = collections.Counter(x["estado"] for x in items)
         log("Lote de {}: {} · rellenado {}".format(len(items), dict(e), r.get("puso")))
-        buscar = False
+        buscar = MODO == "busca" and not buscar and not CUENTA["buscadores_cortados"]   # una tanda al buscador y otra a los dominios, mientras no corten
     log("TOTAL fichas miradas:", total, "· rellenado:", dict(puso), "·", dict(CUENTA))
     sys.stdout.flush()
     os._exit(0)  # no esperar a hilos colgados en una web que no contesta

@@ -199,6 +199,26 @@ class BuscadorCortado(Exception):
     """Los buscadores no contestan: no es lo mismo que «no hay nada en internet»."""
 
 
+RED = re.compile(r"^https?://(?:[a-z0-9-]+\.)*(facebook|instagram)\.com/", re.I)
+REDES = {}   # lo último que ha devuelto el buscador: dirección de la red -> su título y su resumen
+
+
+def _redes(h):
+    """Los Facebook e Instagram de una página de resultados, con el texto que los acompaña: la red no se deja leer, pero su título dice de quién es."""
+    marcas = [(m.start(), html.unescape(urllib.parse.unquote(m.group(1) or m.group(2)))) for m in
+              re.finditer(r"uddg=([^&\"']+)|href=\"(https?://[^\"\s]+)\"", h, re.I)]
+    out = {}
+    for i, (p, u) in enumerate(marcas):
+        if not RED.match(u):
+            continue
+        fin = next((q for q, v in marcas[i + 1:] if v != u and urllib.parse.urlparse(v).netloc != urllib.parse.urlparse(u).netloc), p + 3000)
+        t = re.sub(r"(?is)<(script|style|svg)[^>]*>.*?</\1>", " ", h[p:min(fin, p + 3000)])
+        t = re.sub(r"\s+", " ", html.unescape(re.sub(r"(?s)^[^>]*>|<[^>]+>|<[^>]*$", " ", t))).strip()
+        if len(t) > len(out.get(u, "")):
+            out[u] = t[:600]
+    return out
+
+
 def buscar(q):
     """Prueba los buscadores por turno. Devuelve (motor, [urls], fiable). «fiable» dice si Brave o DuckDuckGo han
     contestado de verdad: sin eso, una lista vacía solo significa que nos han cortado (Bing y Mojeek responden 200
@@ -214,6 +234,8 @@ def buscar(q):
         if cod != 200:
             continue
         res = _filtrar(_enlaces(h))
+        REDES.clear()
+        REDES.update(_redes(h))
         if res:
             time.sleep(8)  # sin prisa: a ráfagas nos cortan
             return nombre, res, True
