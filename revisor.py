@@ -61,17 +61,24 @@ QUÉ TIENES QUE MIRAR
 5. «ajeno»: "si" si el texto o la web hablan de OTRO negocio, o de uno que no es de hostelería; "no" si es este.
 6. «horario»: compara el horario de los datos con el que dé la web: "igual", "otro" o "no_sale". Si es "otro", en «horario_web» copia las palabras exactas de la web.
 7. «cerrado»: "si" solo si la web dice que el local ha cerrado para siempre; si no, "no".
+9. «tipo»: compara el tipo de los datos con lo que el local dice de sí mismo en su web. "otro" SOLO si la web lo llama claramente otra cosa incompatible (los datos dicen "Restaurante" y la web se presenta como comida para llevar, heladería o discoteca; los datos dicen "Pub" y la web se presenta como restaurante). "igual" si coincide, si es varias cosas a la vez o si una incluye a la otra (bar y restaurante, taberna y restaurante, asador y restaurante). "no_sale" si no lo dice. Si es "otro", en «tipo_web» pon uno de esta lista: {tipos}; y en «tipo_prueba» copia las palabras exactas con las que la web lo dice.
 {foto}
 Responde SOLO el JSON."""
+
+TIPOS = ["Restaurante", "Bar", "Cafetería", "Pub - Bar de copas", "Comida para llevar", "Heladería", "Pizzería", "Asador", "Cervecería", "Hamburguesería", "Chiringuito", "Sidrería", "Vinoteca", "Coctelería", "Panadería - Pastelería", "Tetería", "Discoteca - Sala"]
+PALABRA = {"Restaurante": "restaura", "Bar": "bar", "Cafetería": "caf", "Pub - Bar de copas": "pub|copas", "Comida para llevar": "llevar|take ?away|a domicilio|platos preparados", "Heladería": "helad|gelat", "Pizzería": "pizz",
+           "Asador": "asador|parrilla|brasa", "Cervecería": "cervec|cervez", "Hamburguesería": "hamburgues|burger", "Chiringuito": "chiringuito|beach", "Sidrería": "sidrer|llagar", "Vinoteca": "vinoteca|vinos", "Coctelería": "cocktail|coctel",
+           "Panadería - Pastelería": "panader|pasteler|obrador|confiter", "Tetería": "teter", "Discoteca - Sala": "discoteca|sala|club"}
 
 FOTO = """8. La imagen es la foto principal de la ficha. «foto_que»: "local" (interior, terraza, fachada), "plato", "gente", "habitacion", "logo", "cartel", "captura", "paisaje", "producto" u "otro". «foto_vale»: "si" si es una fotografía de un sitio de comer o beber o de su comida; "no" si es un logotipo, un cartel, una captura, un dibujo, una habitación de hotel, un hospital, una oficina, una playa o un paisaje sin el local, una imagen de catálogo que valdría para cualquiera (una hamburguesa o un helado recortados, un camión de comida vacío), una foto casi negra, borrosa o estropeada con rayas, o cualquier cosa que no sea de hostelería. «foto_ia»: "si" SOLO si ves fallos claros de imagen generada por ordenador (letras sin sentido, manos o cubiertos deformes, objetos que se funden, sillas imposibles); que sea bonita, retocada o de estudio no es motivo; si no, "no". En «foto_motivo», qué has visto, en pocas palabras.
 """
 
-FORMA = {"type": "OBJECT", "required": ["frases", "ingles", "aleman", "pobre", "lenguaje", "ajeno", "horario", "cerrado"], "properties": {
+FORMA = {"type": "OBJECT", "required": ["frases", "ingles", "aleman", "pobre", "lenguaje", "ajeno", "horario", "cerrado", "tipo"], "properties": {
     "frases": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["n", "respaldo"], "properties": {"n": {"type": "INTEGER"}, "respaldo": {"type": "STRING", "enum": ["si", "no"]}, "que": {"type": "STRING"}}}},
     "ingles": {"type": "STRING", "enum": ["igual", "distinto", "otro_idioma"]}, "aleman": {"type": "STRING", "enum": ["igual", "distinto", "otro_idioma"]},
     "pobre": {"type": "STRING", "enum": ["si", "no"]}, "lenguaje": {"type": "ARRAY", "items": {"type": "OBJECT", "required": ["que", "pasa"], "properties": {"que": {"type": "STRING"}, "pasa": {"type": "STRING"}}}},
     "ajeno": {"type": "STRING", "enum": ["si", "no"]}, "horario": {"type": "STRING", "enum": ["igual", "otro", "no_sale"]}, "horario_web": {"type": "STRING"}, "cerrado": {"type": "STRING", "enum": ["si", "no"]},
+    "tipo": {"type": "STRING", "enum": ["igual", "otro", "no_sale"]}, "tipo_web": {"type": "STRING"}, "tipo_prueba": {"type": "STRING"},
     "foto_que": {"type": "STRING"}, "foto_vale": {"type": "STRING", "enum": ["si", "no"]}, "foto_ia": {"type": "STRING", "enum": ["si", "no"]}, "foto_motivo": {"type": "STRING"}}}
 
 
@@ -180,6 +187,27 @@ def segunda_foto(f, no):
     return r[1] if r else None
 
 
+def tipo_malo(f, j, web, no):
+    """El tipo que dice su web cuando no es el de la ficha: con las palabras delante, y si lo ve igual otra IA que no conoce la primera respuesta. '' si no hay nada que cambiar."""
+    t, p = str(j.get("tipo_web") or "").strip(), str(j.get("tipo_prueba") or "").strip()
+    if j.get("tipo") != "otro" or t not in TIPOS or t == f.get("tipo") or len(p) < 4 or e.llano(p) not in e.llano(web) or not re.search(PALABRA[t], e.llano(p)):
+        return ""
+    CUENTA["tipos dudosos"] += 1
+    r = preguntar("""¿Qué es este negocio, según lo que cuenta su propia web? Elige UNO de la lista en «tipo_web», el que mejor lo describa entero, no por un plato ni por un servicio que además ofrece. En «tipo_prueba», copia las palabras de la web que lo dicen.
+LISTA: {}
+
+NOMBRE: {}
+WEB
+{}
+
+Responde SOLO el JSON.""".format(", ".join(TIPOS), f["nombre"], web), no=no,
+                  forma={"type": "OBJECT", "required": ["tipo_web", "tipo_prueba"], "properties": {"tipo_web": {"type": "STRING", "enum": TIPOS}, "tipo_prueba": {"type": "STRING"}}})
+    if not r or r[1].get("tipo_web") != t:
+        return ""
+    CUENTA["tipos cambiados"] += 1
+    return t
+
+
 def datos(f):
     return json.dumps({k: f[k] for k in ("nombre", "tipo", "cocina", "direccion", "zona", "ciudad", "provincia", "horario", "servicios", "platos") if f.get(k)}, ensure_ascii=False)
 
@@ -223,7 +251,7 @@ def revisar(f, leer=None):
     fr = frases_de(f["es"]) if propio else []
     escribio = (f.get("ia") or "").strip()
     r = preguntar(ENCARGO.format(datos=datos(f), web=web or "(sin web)", frases="\n".join("{}. {}".format(i + 1, x) for i, x in enumerate(fr)) or "(la ficha no tiene texto propio: deja «frases» y «lenguaje» vacías)",
-                                 en=f["en"] if propio else "(nada)", de=f["de"] if propio else "(nada)", foto=FOTO if f.get("foto") else ""), f.get("foto") or "", (escribio,))
+                                 en=f["en"] if propio else "(nada)", de=f["de"] if propio else "(nada)", tipos=", ".join(TIPOS), foto=FOTO if f.get("foto") else ""), f.get("foto") or "", (escribio,))
     if not r:
         return {"id": f["id"], "firma": f["firma"], "libera": 1}
     m, j = r
@@ -265,6 +293,10 @@ def revisar(f, leer=None):
         o["horario"] = "otro"
     if j.get("cerrado") == "si":
         o["cerrado"] = 1
+    if web:
+        t = tipo_malo(f, j, web, (escribio, m))
+        if t:
+            o["tipo"], o["tipo_prueba"] = t, str(j["tipo_prueba"])[:80]
     return o
 
 
