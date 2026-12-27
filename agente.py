@@ -237,8 +237,11 @@ def buscar(q):
         REDES.clear()
         REDES.update(_redes(h))
         if res:
-            time.sleep(8)  # sin prisa: a ráfagas nos cortan
+            time.sleep(15)  # sin prisa: a ráfagas nos cortan
             return nombre, res, True
+        if re.search(r"captcha|unusual traffic|are you (a )?human|anomaly", h, re.I):
+            CORTADOS[nombre] = time.time() + 300  # pide una comprobación: no es «no hay nada», es que hay que parar
+            continue
         if nombre in ("brave", "duckduckgo"):
             fiable = True
     return "", [], fiable

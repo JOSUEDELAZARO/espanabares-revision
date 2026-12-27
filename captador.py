@@ -614,14 +614,19 @@ def buscar_web(f, fin, con_buscador):
                     CUENTA["web_por_dominio"] += 1
                     return u, (u, t, b)
                 break
-    if not con_buscador or time.time() > fin:
+    if not con_buscador:
         return "", None
     with PUERTA_BUSCA:
         if time.time() > fin:
-            return "", None
+            return None, None   # 27/12/2026 · no se ha buscado: decir «nada» la dejaba dada por imposible
         calle = re.sub(r"^\s*(c/|cl\.?|c\.)\s*", "", re.split(r",|\bnº", f.get("direccion") or "")[0], flags=re.I)[:50]
         agente.REDES.clear()
-        motor, urls, fiable = agente.buscar(" ".join((f["nombre"], calle, f["ciudad"], "restaurante" if len(palabras(f)) < 2 else "")).strip())
+        q = " ".join((f["nombre"], calle, f["ciudad"], "restaurante" if len(palabras(f)) < 2 else "")).strip()
+        motor, urls, fiable = agente.buscar(q)
+        # 27/12/2026 · Cuando el buscador pide una pausa, se espera y se sigue: la pasada se cerraba con 7 de 40 buscadas y 23 minutos libres.
+        while not urls and not fiable and time.time() < fin - 330:
+            agente.esperar_buscador(fin)
+            motor, urls, fiable = agente.buscar(q)
         for u, t in agente.REDES.items():
             k = "instagram" if "instagram." in u.lower() else "facebook"
             if not f.get(k) and red_suya(f, u, t):
@@ -738,7 +743,7 @@ def main():
         fut = {ex.submit(procesar, f, fin): f["id"] for f in fichas}
         items, hechas = [], set()
         try:
-            for x in cf.as_completed(fut, timeout=max(60, min(420, fin + 120 - time.time()))):
+            for x in cf.as_completed(fut, timeout=max(60, fin + 120 - time.time() if buscar else min(420, fin + 120 - time.time()))):
                 items.append(x.result())
                 hechas.add(fut[x])
         except cf.TimeoutError:
