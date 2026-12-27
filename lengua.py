@@ -38,9 +38,15 @@ marisquerías pintxo pintxos txakoli chuletón chuletones esgarraet mollete moll
 taproom sumiller sumilleres showcooking celíaco celíacos celiaco celiacos vegano veganos vegana veganas cachopo cachopos fabada marmitako escalivada coca
 döner dürüm dürüms durum durums doner calçotada calçotadas calçots tosta tostas shiitake shiitakes pil gyoza gyozas hoisin latte lattes cappuccino cappuccinos montadito montaditos minicalzone minicalzones calzone calzones pancake pancakes bagel bagels bubble matcha pulled bacon cheddar mozzarella provolone
 parmigiana carbonara boloñesa tagliatelle tagliatelles rigatoni ravioli raviolis tiramisú cannoli panna cotta edamame edamames wakame katsu yakitori okonomiyaki donburi pad thai curry curris satay naans raita lassi baklava kofta kibbeh babaganoush
-musaka gyros souvlaki pita pitas taco tacos nacho nachos burrito burritos quesadilla quesadillas fajita fajitas enchilada enchiladas guacamole totopos pulpeira pulpeiro furancho furanchos chigre chigres txoko sagardotegi asador rostisería""".split())
+musaka gyros souvlaki pita pitas taco tacos nacho nachos burrito burritos quesadilla quesadillas fajita fajitas enchilada enchiladas guacamole totopos pulpeira pulpeiro furancho furanchos chigre chigres txoko sagardotegi asador rostisería temaki temakis mochi mochis lahmacun lahmacuns kombucha kombuchas esfiha esfihas tortillitas rolls roll chirashi gunkan
+tonkatsu karaage tonkotsu miso sriracha chipotle jalapeño jalapeños pico carnitas suadero tlayuda sopes pozole aguachile causa anticucho anticuchos lomo saltado ají picaña feijoada farofa coxinha coxinhas
+açaí pierogi borsch pelmeni khachapuri khinkali injera cuscús cuscus tajín tajine tajines harira bulgur tabulé tabulé fatayer manakish kebbe labneh halloumi feta moussaka banh pho bibimbap bulgogi gochujang
+matsusaka wagyu angus entrecot entrecots rubia pluma secreto torrezno torreznos zorza raxo filloa filloas grelos lacón cocochas kokotxas txangurro piparras talo talos goxua ensaimada ensaimadas sobrasada
+trampó tumbet frito coca cocas llonganissa butifarra botifarra fuet mandonguilles xató romesco allioli alioli panellets xuixo gofio mojo escaldón papas ropavieja almogrote bienmesabe pestiño pestiños
+salmorejo porra flamenquín flamenquines sanjacobo cazón adobo puntillitas chopitos ortiguillas tortillita pringá serranito serranitos campero camperos tardeo vermut vermuts""".split())
 # PREP_VERB confunde con un verbo lo que es un nombre: «al espeto», «con choco»
-REGLAS_FUERA = {"PREP_VERB"}
+# AGREEMENT_POSTPONED_ADJ se confunde en las listas: «hamburguesas, pizzas y aperitivos variados» (27/12/2026)
+REGLAS_FUERA = {"PREP_VERB", "AGREEMENT_POSTPONED_ADJ"}
 
 CON_VERBO = re.compile(r"(?i)\b(es|son|está|están|fue|va|da|dan|abre|abrió|hay|lleva|llevan|nació|nace|vive|sirven?|ofrecen?|reúnen?|unen?|tienen?|hacen?|ocupan?|"
                        r"cocinan?|asan?|miran?|preparan?|elaboran?|combinan?|mezclan?|funcionan?|encuentra|sitúa|ubica|centra|especializa|dedica|dispone|cuenta|"
@@ -127,6 +133,7 @@ def avisos(texto, idioma, fuente=""):
         o += ["«{}» suena a opinión de un cliente: quítalo o di el hecho concreto".format(x) for x in opiniones(texto)]
         if sin_verbo(texto):
             o.insert(0, "La primera frase no tiene verbo: conviértela en una oración completa")
+    o = ["«{}» es de otro idioma: tradúcelo".format(x) for x in dict.fromkeys(mezcla(texto, idioma))] + o
     return o[:14]
 
 
@@ -147,6 +154,14 @@ OPINION = re.compile(r"(?i)\b(precios? (son |muy )*(interesantes?|razonables?|bu
 META = re.compile(r"(?i)\b(sin (mencionar|especificar|indicar|detallar|precisar)\b|no se (menciona|especifica|indica|detalla|precisa)n?\b|(la|su|esta) (página )?web (no )?(indica|menciona|dice|especifica|detalla|informa|señala)\b|"
                   r"según (la|su) (página )?web|no (hay|consta) información|(los|estos) datos (facilitados|proporcionados|disponibles)|"
                   r"without (mentioning|specifying)|(is|are) not (specified|mentioned)|according to (its|the|their) website|ohne Angabe|nicht (angegeben|erwähnt)|laut (der |ihrer |seiner )?Website)")
+
+
+# Una palabra inglesa suelta dentro del alemán («The Lokal bietet…»), o alemana dentro del inglés: se corrige (27/12/2026)
+MEZCLA = {"de": re.compile(r"\b(The|the|and|with|of|from|which|restaurant's)\b"), "en": re.compile(r"\b(Das|das|und|mit|der|ist|eine|für)\b")}
+
+
+def mezcla(texto, idioma):
+    return [m.group(0) for m in MEZCLA[idioma].finditer(texto or "")] if idioma in MEZCLA else []
 
 
 def opiniones(texto):

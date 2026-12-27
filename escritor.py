@@ -93,6 +93,14 @@ FRASES
 Responde SOLO este JSON: {{"fichas":[{{"id":123,"es":"…","en":"","de":""}}]}}"""
 
 
+ALARGA = """Estas descripciones de locales de hostelería de España se han quedado cortas. Complétalas con más datos de lo que dice su propia web («web»): qué se come o se bebe, cómo es el sitio, qué servicios da. SOLO lo que esté en «web»: nada inventado, ni opiniones, ni relleno, ni precios, ni cifras que no salgan ahí. Si en «web» no hay más que contar, devuelve la misma sin tocar.
+«es» debe quedar entre 300 y 600 caracteres, en castellano de España impecable y con el principio igual que está. «en» y «de» dicen lo mismo en inglés y alemán naturales, sin palabras de otro idioma.
+
+{textos}
+
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"es":"…","en":"…","de":"…"}}]}}"""
+
+
 def tres(texto, nombre):
     """Las tres primeras palabras, sin el nombre: lo mismo que mira el servidor (esTres)."""
     t = re.sub(re.escape(nombre), "#", texto.strip(), flags=re.I) if nombre else texto.strip()
@@ -356,7 +364,8 @@ def main():
                 # Sin avisos firmes no hace falta la segunda lectura: se ahorra cupo para otro local. En inglés y alemán el corrector
                 # marca muchos platos españoles: solo cuentan si son varios.
                 firmes = lambda v, k: sum("puede ser un nombre" not in a for a in v["avisos"].get(k, []))
-                limpios = [v for v in van if not lengua.faltas(v["es"], webs[v["id"]]) and not firmes(v, "es") and firmes(v, "en") < 4 and firmes(v, "de") < 4]
+                limpios = [v for v in van if not lengua.faltas(v["es"], webs[v["id"]]) and not firmes(v, "es") and firmes(v, "en") < 4 and firmes(v, "de") < 4
+                           and not lengua.mezcla(v["en"], "en") and not lengua.mezcla(v["de"], "de")]
                 CUENTA["limpias a la primera"] += len(limpios)
                 van = [v for v in van if v not in limpios]
                 r2 = insistir(CORRECTOR.format(n=len(van), textos=json.dumps(van, ensure_ascii=False)), fin, len(van) == 1) if van else None
@@ -375,6 +384,21 @@ def main():
                     else:
                         del res[v["id"]]   # con faltas y sin repasar no se publica
                         CUENTA["sin corregir"] += 1
+                # 27/12/2026 · Lo corto se rechazaba al llegar (280 en castellano, 220 en los otros): se completa antes con lo que diga su web
+                cortas = [f for f in g if f["id"] in res and not res[f["id"]].get("mal") and not str(res[f["id"]].get("suya", "si")).lower().startswith("no")
+                          and len(f["txt"]) > 500 and (len(str(res[f["id"]].get("es", ""))) < 285 or min(len(str(res[f["id"]].get(k, ""))) for k in ("en", "de")) < 225)]
+                if cortas and time.time() < fin + 60:
+                    r4 = insistir(ALARGA.format(textos=json.dumps([{"id": f["id"], "nombre": f["nombre"], "es": str(res[f["id"]].get("es", "")), "web": f["txt"][:3000]} for f in cortas], ensure_ascii=False)), fin, len(cortas) == 1)
+                    for x in (r4[1] if r4 else []):
+                        i = int(x["id"]) if isinstance(x, dict) and str(x.get("id", "")).isdigit() else 0
+                        if not any(f["id"] == i for f in cortas):
+                            continue
+                        n = lengua.arregla(str(x.get("es", "")))
+                        if len(n) >= 285 and all(len(str(x.get(k, ""))) >= 225 for k in ("en", "de")) and not lengua.faltas(n, webs[i]):
+                            res[i].update({"es": n, "en": str(x["en"]), "de": str(x["de"])})
+                            CUENTA["cortas completadas"] += 1
+                        else:
+                            CUENTA["cortas que siguen cortas"] += 1
                 cambiar = [f for f in g if f["id"] in res and not res[f["id"]].get("mal") and
                            (tres(str(res[f["id"]].get("es", "")), f["nombre"]) in vistos or mal_inicio(f, str(res[f["id"]].get("es", ""))))]
                 if cambiar:
