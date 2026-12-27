@@ -66,7 +66,7 @@ QUÉ TIENES QUE MIRAR
 Responde SOLO el JSON."""
 
 TIPOS = ["Restaurante", "Bar", "Cafetería", "Pub - Bar de copas", "Comida para llevar", "Heladería", "Pizzería", "Asador", "Cervecería", "Hamburguesería", "Chiringuito", "Sidrería", "Vinoteca", "Coctelería", "Panadería - Pastelería", "Tetería", "Discoteca - Sala"]
-PALABRA = {"Restaurante": "restaura", "Bar": "bar", "Cafetería": "caf", "Pub - Bar de copas": "pub|copas", "Comida para llevar": "llevar|take ?away|a domicilio|platos preparados", "Heladería": "helad|gelat", "Pizzería": "pizz",
+PALABRA = {"Restaurante": "restaura|restobar|gastrobar|bistro", "Bar": "bar", "Cafetería": "caf", "Pub - Bar de copas": "pub|copas", "Comida para llevar": "llevar|take ?away|a domicilio|platos preparados", "Heladería": "helad|gelat", "Pizzería": "pizz",
            "Asador": "asador|parrilla|brasa", "Cervecería": "cervec|cervez", "Hamburguesería": "hamburgues|burger", "Chiringuito": "chiringuito|beach", "Sidrería": "sidrer|llagar", "Vinoteca": "vinoteca|vinos", "Coctelería": "cocktail|coctel",
            "Panadería - Pastelería": "panader|pasteler|obrador|confiter", "Tetería": "teter", "Discoteca - Sala": "discoteca|sala|club"}
 
