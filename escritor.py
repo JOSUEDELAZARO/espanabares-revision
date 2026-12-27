@@ -110,6 +110,16 @@ def adelanta(frase, nombre, ciudad):
     return "En " + ciudad + ", " + resto if len(resto) > 35 and re.match(re.escape(nombre) + r" es una? \w+", resto, re.I) else ""
 
 
+def mal_inicio(f, es):
+    """El servidor rechaza el texto si el principio no dice cómo se llama o dónde está, o si la primera frase no cabe en Google (404 textos tirados, 27/12/2026)."""
+    ini = " " + llano(es[:230]) + " "
+    for x in (f["nombre"], (f.get("ciudad") or "") + " " + (f.get("zona") or "")):
+        w = [p for p in llano(x).split() if len(p) > 3 and p not in ("restaurante", "cafeteria", "santa", "sant", "playa", "calle")]
+        if w and not any(" " + p + " " in ini for p in w):
+            return True
+    return len(re.split(r"(?<=[.!?])\s", es.strip(), maxsplit=1)[0]) > 220
+
+
 def api(datos):
     cod, txt = agente.http(c.URL, datos, {"X-Revision-Clave": c.CLAVE}, timeout=150)
     try:
@@ -365,15 +375,16 @@ def main():
                     else:
                         del res[v["id"]]   # con faltas y sin repasar no se publica
                         CUENTA["sin corregir"] += 1
-                cambiar = [f for f in g if f["id"] in res and not res[f["id"]].get("mal") and tres(str(res[f["id"]].get("es", "")), f["nombre"]) in vistos]
+                cambiar = [f for f in g if f["id"] in res and not res[f["id"]].get("mal") and
+                           (tres(str(res[f["id"]].get("es", "")), f["nombre"]) in vistos or mal_inicio(f, str(res[f["id"]].get("es", ""))))]
                 if cambiar:
                     fr = {f["id"]: re.split(r"(?<=[.!?])\s", str(res[f["id"]]["es"]).strip(), maxsplit=1) for f in cambiar}
-                    r3 = insistir(OTRA_FRASE.format(gastados=gastados, frases=json.dumps([{"id": f["id"], "nombre": f["nombre"], "frase": fr[f["id"]][0], "empieza": ARRANQUES[(f["id"] + 3) % len(ARRANQUES)]} for f in cambiar], ensure_ascii=False)), fin, len(cambiar) == 1)
+                    r3 = insistir(OTRA_FRASE.format(gastados=gastados, frases=json.dumps([{"id": f["id"], "nombre": f["nombre"], "poblacion": f.get("ciudad") or "", "frase": fr[f["id"]][0], "empieza": ARRANQUES[(f["id"] + 3) % len(ARRANQUES)]} for f in cambiar], ensure_ascii=False)), fin, len(cambiar) == 1)
                     for x in (r3[1] if r3 else []):
                         i = int(x["id"]) if isinstance(x, dict) and str(x.get("id", "")).isdigit() else 0
                         f = next((q for q in cambiar if q["id"] == i), None)
                         n = str((x or {}).get("es", "")).strip() if f else ""
-                        if f and 40 <= len(n) <= 220 and tres(n, f["nombre"]) not in vistos and not lengua.faltas(n, webs[i]):
+                        if f and 40 <= len(n) <= 220 and tres(n, f["nombre"]) not in vistos and not mal_inicio(f, n) and not lengua.faltas(n, webs[i]):
                             corte = re.match(r"(?s)[^.!?]*[.!?]+(\s*)", str(res[i]["es"]).strip())
                             res[i]["es"] = n + ("\n\n" if corte and "\n" in corte.group(1) else " ") + (fr[i][1] if len(fr[i]) > 1 else "")
                             CUENTA["primera frase cambiada"] += 1
