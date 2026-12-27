@@ -11,6 +11,7 @@ En los registros de GitHub (públicos) solo salen números.
 """
 import collections
 import concurrent.futures as cf
+import html
 import json
 import os
 import re
@@ -124,7 +125,9 @@ def leer(f):
         return "sin_web", ""
     h = c.texto_de_bytes(b, tipo)
     m = re.search(r"(?is)<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']{30,400})", h)
-    partes = [(m.group(1) + " " if m else "") + limpio(h)[:2600]]
+    ti = re.search(r"(?is)<title[^>]*>(.*?)</title>", h)
+    ti = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", ti.group(1)))).strip()[:140] if ti else ""
+    partes = [("TÍTULO DE SU WEB: " + ti + "\n" if ti else "") + (m.group(1) + " " if m else "") + limpio(h)[:2600]]
     mio, vistos = c.host(fin), {fin.rstrip("/")}
     for u, t in c.enlaces(h, fin):
         u = u.split("#")[0]

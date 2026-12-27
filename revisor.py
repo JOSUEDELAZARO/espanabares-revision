@@ -187,10 +187,21 @@ def segunda_foto(f, no):
     return r[1] if r else None
 
 
+def titulo_otro(f, web):
+    """27/12/2026 · El título de su web nombra otro tipo de local y no el de la ficha: «Comidas para llevar en Valladolid» puesto como «Restaurante». La IA rápida contestaba «igual» sin fijarse."""
+    m = re.match(r"TÍTULO DE SU WEB: (.*)", web)
+    ti, act = e.llano(m.group(1)) if m else "", f.get("tipo") or ""
+    ti = ti.replace(e.llano(f["nombre"]), " ")
+    if not ti or act not in PALABRA or re.search(PALABRA[act], ti):
+        return False
+    return any(re.search(r"\b(" + PALABRA[t] + ")", ti) for t in TIPOS if t not in (act, "Discoteca - Sala")) or bool(re.search(r"\b(restobar|gastrobar|bistro)", ti))
+
+
 def tipo_malo(f, j, web, no):
     """El tipo que dice su web cuando no es el de la ficha: con las palabras delante, y si lo ve igual otra IA que no conoce la primera respuesta. '' si no hay nada que cambiar."""
     t, p = str(j.get("tipo_web") or "").strip(), str(j.get("tipo_prueba") or "").strip()
-    if j.get("tipo") != "otro" or t not in TIPOS or t == f.get("tipo") or len(p) < 4 or e.llano(p) not in e.llano(web) or not re.search(PALABRA[t], e.llano(p)):
+    ciega = titulo_otro(f, web)   # se pregunta aunque la primera haya dicho «igual»
+    if not ciega and (j.get("tipo") != "otro" or t not in TIPOS or t == f.get("tipo") or len(p) < 4 or e.llano(p) not in e.llano(web) or not re.search(PALABRA[t], e.llano(p))):
         return ""
     CUENTA["tipos dudosos"] += 1
     r = preguntar("""¿Qué es este negocio, según lo que cuenta su propia web? Elige UNO de la lista en «tipo_web», el que mejor lo describa entero, no por un plato ni por un servicio que además ofrece. En «tipo_prueba», copia las palabras de la web que lo dicen.
@@ -202,7 +213,14 @@ WEB
 
 Responde SOLO el JSON.""".format(", ".join(TIPOS), f["nombre"], web), no=no,
                   forma={"type": "OBJECT", "required": ["tipo_web", "tipo_prueba"], "properties": {"tipo_web": {"type": "STRING", "enum": TIPOS}, "tipo_prueba": {"type": "STRING"}}})
-    if not r or r[1].get("tipo_web") != t:
+    if not r:
+        return ""
+    if ciega:
+        t, p = str(r[1].get("tipo_web") or ""), str(r[1].get("tipo_prueba") or "").strip()
+        if t not in TIPOS or t == f.get("tipo") or len(p) < 4 or e.llano(p) not in e.llano(web) or not re.search(PALABRA[t], e.llano(p)):
+            return ""
+        j["tipo_prueba"] = p
+    elif r[1].get("tipo_web") != t:
         return ""
     CUENTA["tipos cambiados"] += 1
     return t
