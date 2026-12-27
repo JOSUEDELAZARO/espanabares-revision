@@ -80,8 +80,31 @@ def api(datos):
 
 # ─────────────────────────────── red ───────────────────────────────
 
+SERVIDOR_PRIMERO = False   # el escritor y el revisor leen la web del local desde nuestro alojamiento
+
+
+def por_servidor(url):
+    """La página pedida desde nuestro alojamiento, con el mismo nombre: a las máquinas de GitHub muchas webs no les contestan (27/12/2026)."""
+    if not URL or not CLAVE:
+        return "", "", b""
+    cod, txt = agente.http(URL, {"accion": "pagina", "url": url}, {"X-Revision-Clave": CLAVE}, timeout=90)
+    try:
+        r = json.loads(txt)
+        b = base64.b64decode(r.get("b") or "")
+    except Exception:
+        return "", "", b""
+    if r.get("cod") != 200 or not b:
+        return "", "", b""
+    CUENTA["leida_por_el_servidor"] += 1
+    return r["fin"], r["tipo"], b
+
+
 def bajar(url, maximo=1_500_000):
     """(dirección final, tipo, bytes) o ('', '', b'')."""
+    if SERVIDOR_PRIMERO:
+        r = por_servidor(url)
+        if r[0]:
+            return r
     for ctx in (None, SIN_VERIFICAR):
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "es-ES,es;q=0.9"})
         try:
@@ -90,9 +113,11 @@ def bajar(url, maximo=1_500_000):
         except urllib.error.URLError as e:
             if ctx is None and isinstance(getattr(e, "reason", None), ssl.SSLError):
                 continue
-            return "", "", b""
+            if isinstance(e, urllib.error.HTTPError) or isinstance(getattr(e, "reason", None), socket.gaierror) or SERVIDOR_PRIMERO:
+                return "", "", b""   # ha contestado que no, o el dominio no existe: no se insiste
+            return por_servidor(url)
         except Exception:
-            return "", "", b""
+            return ("", "", b"") if SERVIDOR_PRIMERO else por_servidor(url)
     return "", "", b""
 
 
@@ -535,7 +560,10 @@ def leer_local(f, web, portada=None):
 # ─────────────────────────────── encontrar la web de un local ───────────────────────────────
 
 VACIAS = {"bar", "bares", "restaurante", "restaurant", "cafeteria", "cafe", "pub", "taberna", "meson", "cerveceria", "pizzeria", "tapas", "grill",
-          "el", "la", "los", "las", "de", "del", "y", "the", "can", "casa", "sa", "es", "ses", "les", "els", "burger", "club", "beach", "hotel"}
+          "el", "la", "los", "las", "de", "del", "y", "the", "can", "casa", "sa", "es", "ses", "les", "els", "burger", "club", "beach", "hotel",
+          # 27/12: «coffee» casaba con coffeeopia.com, «asador» con asadorkirikubrenes.es (dos guías)
+          "coffee", "asador", "asadores", "pollos", "chiringuito", "heladeria", "sidreria", "kebab", "gastrobar", "bodega", "food", "lounge", "burgers", "tapes",
+          "cocteleria", "churreria", "pasteleria", "panaderia", "vinoteca", "arroceria", "marisqueria", "bistro", "drink", "drinks", "sports", "and", "terraza", "cocina"}
 
 
 def palabras(f):
@@ -644,9 +672,12 @@ def red_suya(f, u, texto):
 
 PUERTA_BUSCA = threading.Semaphore(1)
 PLATAFORMA = re.compile(r"(tripadvisor|thefork|eltenedor|facebook|instagram|restaurantguru|paginasamarillas|yelp|foursquare|guiarepsol|michelin|minube|"
-                        r"booking|glovo|justeat|just-eat|ubereats|deliveroo|infobel|einforma|axesor|empresite|cylex|11870|qdq|tiktok|twitter|x\.com|youtube|"
+                        r"booking|glovo|justeat|just-eat|ubereats|deliveroo|infobel|einforma|axesor|empresite|cylex|11870|qdq|tiktok|twitter|\bx\.com|youtube|"
                         r"wikipedia|sluurpy|menulist|carta\.menu|restaurantes\.com|atrapalo|milanuncios|idealista|linkedin|pinterest|waze|mapcarta|gastroranking|"
-                        r"kayak|trivago|expedia|vymaps|top-rated|wanderlog|falstaff|opentable|covermanager|degustam|salir\.com|guiadelocio|hosteltur|eleconomista)", re.I)
+                        r"kayak|trivago|expedia|vymaps|top-rated|wanderlog|falstaff|opentable|covermanager|degustam|salir\.com|guiadelocio|hosteltur|eleconomista|"
+                        r"coffeeopia|iehours|asadorkirikubrenes|consolepsp|eater\.space|sren\.top|omaps\.top|mapzen\.me|vuyo\.me|toplocation\.me|webonjo|holaweb\.me|paxinasgalegas|"
+                        r"laguia\.es|portaldetuciudad|guiagps|aiyellow|restarium|menorcatour|reservarestaurantes|dondecomersano|bcnrestaurantes|restaurantealicante|guiadealmunecar|"
+                        r"mallorca-touristguide|2spaghi|bareho|trustedopinion|halalfoodle|lamorea\.com|sportium|portalrivas|hazmevisible|rutaculinaria|zascomidaentuboca)", re.I)
 
 
 def procesar(f, fin):

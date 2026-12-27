@@ -35,7 +35,10 @@ tiraditos poke pokes bao baos kimchi dumpling dumplings wok burrata focaccia foc
 hummus falafel kebab kebabs shawarma tzatziki arepa arepas tequeño tequeños cachapa empanadilla empanadillas birria cochinita pibil cajeta margaritas michelada micheladas
 mezcal mezcales smash brioche pastrami cheesecake brownie brownies crêpe crêpes vermutería vermuterías croquetería arrocería arrocerías chiringuito marisquería
 marisquerías pintxo pintxos txakoli chuletón chuletones esgarraet mollete molletes gilda gildas tandoor tandoori mutabal moutabal porter porters stout lager lagers ipa pitiusa pitiuso pitiusas pitiusos espeto espetos espetes zamburiña zamburiñas gastrobar gastrobares coctelería coctelerías
-taproom sumiller sumilleres showcooking celíaco celíacos celiaco celiacos vegano veganos vegana veganas cachopo cachopos fabada marmitako escalivada coca""".split())
+taproom sumiller sumilleres showcooking celíaco celíacos celiaco celiacos vegano veganos vegana veganas cachopo cachopos fabada marmitako escalivada coca
+döner dürüm durum doner hoisin latte lattes cappuccino cappuccinos montadito montaditos minicalzone minicalzones calzone calzones pancake pancakes bagel bagels bubble matcha pulled bacon cheddar mozzarella provolone
+parmigiana carbonara boloñesa tagliatelle tagliatelles rigatoni ravioli raviolis tiramisú cannoli panna cotta edamame edamames wakame katsu yakitori okonomiyaki donburi pad thai curry curris satay naans raita lassi baklava kofta kibbeh babaganoush
+musaka gyros souvlaki pita pitas taco tacos nacho nachos burrito burritos quesadilla quesadillas fajita fajitas enchilada enchiladas guacamole totopos pulpeira pulpeiro furancho furanchos chigre chigres txoko sagardotegi asador rostisería""".split())
 # PREP_VERB confunde con un verbo lo que es un nombre: «al espeto», «con choco»
 REGLAS_FUERA = {"PREP_VERB"}
 
@@ -48,6 +51,30 @@ CON_VERBO = re.compile(r"(?i)\b(es|son|está|están|fue|va|da|dan|abre|abrió|ha
 def _llano(t):
     t = unicodedata.normalize("NFC", (t or "").lower())
     return " " + " ".join(re.findall(r"\w+", t)) + " "
+
+
+def _raiz(t):
+    """Sin tildes ni plural: «montadito» vale si su web dice «montaditos», y «döner» si dice «doner» (27/12/2026)."""
+    t = "".join(x for x in unicodedata.normalize("NFD", t.lower()) if unicodedata.category(x) != "Mn")
+    return {re.sub(r"(?<=\w{3})(es|s)$", "", w) for w in re.findall(r"\w+", t)} | {re.sub(r"(?<=\w{3})s$", "", w) for w in re.findall(r"\w+", t)}
+
+
+# Faltas con un solo arreglo posible: se corrigen solas en vez de tirar el texto («extra picante», la coma de «pero»)
+SOLAS = {"COMMA_PERO", "NO_SEPARADO", "ESPACIO_DOBLE", "WHITESPACE_RULE", "COMMA_PARENTHESIS_WHITESPACE", "DOUBLE_PUNCTUATION", "ES_WORD_REPEAT_RULE", "SPANISH_WORD_REPEAT_RULE", "COMMA_SINO", "COMMA_ASI_COMO"}
+
+
+def arregla(texto):
+    texto = re.sub(r"[ \t]*(?:\\n|\\r)+[ \t]*", "\n\n", texto or "")   # «\\n» escrito con letras: salía como la falta «n»
+    texto = re.sub(r"\n{3,}", "\n\n", texto).strip()
+    try:
+        ms = _pedir(texto, "es")
+    except Exception:
+        return texto
+    b = texto.encode("utf-16-le")
+    for m in sorted(ms, key=lambda m: -m["offset"]):
+        if m["rule"]["id"] in SOLAS and len(m.get("replacements") or []) == 1:
+            b = b[:m["offset"] * 2] + m["replacements"][0]["value"].encode("utf-16-le") + b[(m["offset"] + m["length"]) * 2:]
+    return b.decode("utf-16-le")
 
 
 def lista(segundos=100):
@@ -69,7 +96,7 @@ def _pedir(texto, idioma):
 
 def _mirar(texto, idioma, fuente):
     """(trozo, tipo, regla, mensaje, sugerencias, dudoso). Dudoso: nombre propio o palabra que usa su propia web."""
-    web, o = _llano(fuente), []
+    web, raices, o = _llano(fuente), _raiz(fuente or ""), []
     for m in _pedir(texto, idioma):
         # LanguageTool cuenta en unidades UTF-16
         b = texto.encode("utf-16-le")
@@ -79,7 +106,7 @@ def _mirar(texto, idioma, fuente):
             continue
         tipo = "ortografia" if m["rule"].get("issueType") == "misspelling" or "MORFOLOGIK" in regla or "SPELL" in regla else "gramatica"
         propio = bool(re.search(r"(?<![.!?»] )(?<!^)[A-ZÁÉÍÓÚÑÜ]", tz)) or tz[:1].isupper()
-        dudoso = propio or (tipo == "ortografia" and _llano(tz) in web)
+        dudoso = propio or (tipo == "ortografia" and (_llano(tz) in web or _raiz(tz) & raices))
         o.append((tz, tipo, regla + "/" + cat, m.get("message", ""), [r["value"] for r in m.get("replacements", [])[:3]], dudoso))
     return o
 

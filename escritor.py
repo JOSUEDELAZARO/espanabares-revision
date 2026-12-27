@@ -36,6 +36,7 @@ for k in (c.GROQ, GROQ2):
         CADENA += [("groq", "openai/gpt-oss-120b", k)]   # nada de modelos pequeños: escriben con giros que no son de aquí (12/12/2026)
 FUERA = set()
 CUENTA = collections.Counter()
+c.SERVIDOR_PRIMERO = True
 MALAS = [0]   # respuestas que gastaron cupo y no valían
 INTERIOR = re.compile(r"(nosotros|quienes|qui[eé]n|historia|sobre|about|local|restaurante|cocina|carta|men[uú]|especialidad|filosof|conocenos|con[oó]cenos|el-bar|espacio)", re.I)
 NO_INTERIOR = re.compile(r"(cookie|privac|legal|aviso|reserv|contact|blog|noticia|tienda|shop|cart|login|cuenta|empleo|trabaja|politica|terminos|condiciones|\.(jpe?g|png|webp|pdf|zip)$)", re.I)
@@ -96,6 +97,17 @@ def tres(texto, nombre):
     """Las tres primeras palabras, sin el nombre: lo mismo que mira el servidor (esTres)."""
     t = re.sub(re.escape(nombre), "#", texto.strip(), flags=re.I) if nombre else texto.strip()
     return " ".join(t.split()[:3]).lower()
+
+
+def adelanta(frase, nombre, ciudad):
+    """«Casa Pepe es un restaurante en Ávila con…» → «En Ávila, Casa Pepe es un restaurante con…». Si la IA no sabe cambiar un arranque gastado, se hace a mano: no se tira el texto (27/12/2026)."""
+    m = re.search(r",? en " + re.escape(ciudad) + r"(?![\w-])", frase) if ciudad else None
+    if not m or not frase.lower().startswith(nombre.lower()) or frase.count(ciudad) != 1:
+        return ""
+    if frase[m.end():m.end() + 2] == " (":   # la provincia entre paréntesis va con la ciudad
+        return ""
+    resto = frase[:m.start()] + frase[m.end():]
+    return "En " + ciudad + ", " + resto if len(resto) > 35 and re.match(re.escape(nombre) + r" es una? \w+", resto, re.I) else ""
 
 
 def api(datos):
@@ -326,6 +338,9 @@ def main():
                 webs = {f["id"]: " ".join([f["txt"], f["nombre"], f["direccion"], f["zona"], f["ciudad"], f["provincia"]]) for f in g}
                 van = [{"id": i, "es": str(x.get("es", "")), "en": str(x.get("en", "")), "de": str(x.get("de", ""))} for i, x in res.items() if i in webs and len(str(x.get("es", ""))) > 200]
                 for v in van:
+                    v["es"] = lengua.arregla(v["es"])
+                    v["en"], v["de"] = (re.sub(r"\s*(?:\\n)+\s*", "\n\n", v[k]) for k in ("en", "de"))
+                    res[v["id"]].update({k: v[k] for k in ("es", "en", "de")})
                     v["avisos"] = {k: lengua.avisos(v[k], k, webs[v["id"]]) for k in ("es", "en", "de") if v[k]}
                     CUENTA["avisos del corrector"] += sum(len(a) for a in v["avisos"].values())
                 # Sin avisos firmes no hace falta la segunda lectura: se ahorra cupo para otro local. En inglés y alemán el corrector
@@ -339,7 +354,8 @@ def main():
                 for v in van:
                     b = bien.get(v["id"])
                     if b and len(str(b.get("es", ""))) >= 0.6 * len(str(v["es"])):
-                        res[v["id"]].update({k: str(b.get(k) or v[k]) for k in ("es", "en", "de")})
+                        res[v["id"]].update({k: re.sub(r"\s*(?:\\n)+\s*", "\n\n", str(b.get(k) or v[k])) for k in ("es", "en", "de")})
+                        res[v["id"]]["es"] = lengua.arregla(res[v["id"]]["es"])
                         mal = lengua.faltas(res[v["id"]]["es"], webs[v["id"]])
                         CUENTA["con faltas aún" if mal else "corregidas"] += 1
                         if mal:
@@ -363,6 +379,14 @@ def main():
                             CUENTA["primera frase cambiada"] += 1
                         else:
                             CUENTA["primera frase igual"] += 1
+                    for f in cambiar:   # lo que siga gastado, con la población delante
+                        i = f["id"]
+                        if tres(str(res[i]["es"]), f["nombre"]) not in vistos:
+                            continue
+                        n = adelanta(fr[i][0], f["nombre"], f.get("ciudad") or "")
+                        if n and tres(n, f["nombre"]) not in vistos and not lengua.faltas(n, webs[i]):
+                            res[i]["es"] = n + str(res[i]["es"]).strip()[len(fr[i][0]):]
+                            CUENTA["primera frase con la población delante"] += 1
             for f in g:
                 x = res.get(f["id"])
                 if not r:

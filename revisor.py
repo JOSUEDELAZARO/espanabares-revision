@@ -25,6 +25,7 @@ import lengua
 MINUTOS = float(os.environ.get("MINUTOS", "25"))
 LOTE = int(os.environ.get("LOTE", "4"))
 CUENTA = collections.Counter()
+c.SERVIDOR_PRIMERO = True
 FUERA = set()
 MODELOS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash"]   # al revés que el escritor: así no se quitan el cupo
 OTRAS = [(n, u, k) for n, u, k in (("groq-1", "https://api.groq.com/openai/v1/chat/completions", c.GROQ), ("cerebras", "https://api.cerebras.ai/v1/chat/completions", agente.CEREBRAS_KEY),
