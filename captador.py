@@ -160,7 +160,8 @@ def correos_de(h):
         x = bytes.fromhex(m.group(1)) if len(m.group(1)) % 2 == 0 else b""
         if x:
             out.append("".join(chr(c ^ x[0]) for c in x[1:]))
-    limpio = html.unescape(urllib.parse.unquote(h))
+    # 28/12/2026 · Los espacios se juntan antes: con cientos de miles seguidos, el «\s*» de abajo no acababa nunca y paraba a todos los hilos.
+    limpio = re.sub(r"\s+", " ", html.unescape(urllib.parse.unquote(h)))
     limpio = re.sub(r"\s*(?:\[at\]|\(at\)|\[arroba\]|\(arroba\))\s*", "@", limpio, flags=re.I)
     out += CORREO.findall(limpio)
     return [c.lower() for c in dict.fromkeys(out) if not re.search(r"\.(png|jpe?g|gif|webp|svg|css|js)$|sentry|wixpress|example|mysite|^tu@|email\.com$|@\dx|domain\.", c, re.I)]
