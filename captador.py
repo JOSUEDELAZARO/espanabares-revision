@@ -16,6 +16,7 @@ En los registros de GitHub (públicos) solo salen recuentos.
 """
 import base64
 import collections
+import faulthandler
 import concurrent.futures as cf
 import html
 import io
@@ -723,6 +724,7 @@ def main():
         sys.exit(1)
     log("Modo:", MODO, "· lectura de cartas en foto:", "sí" if GEMINI and GEMINI_MODELOS else "no", "· búsqueda de Groq:", "sí" if GROQ else "no", "· PDF:", "sí" if pypdf else "no")
     fin = time.time() + MINUTOS * 60
+    faulthandler.dump_traceback_later(MINUTOS * 60 + 300, exit=True)  # 28/12/2026 · si un hilo se queda colgado, se corta aquí y deja dicho dónde; antes agotaba los 42 minutos
     total, puso = 0, collections.Counter()
     buscar = MODO == "busca"  # el primer lote de cada pasada va al buscador; los demás solo prueban el dominio
     while time.time() < fin - 60:
