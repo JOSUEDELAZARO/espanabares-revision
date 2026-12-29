@@ -32,7 +32,7 @@ LOTE = int(os.environ.get("LOTE", "12"))   # agente.http lee 2 MB como mucho
 MODELO = "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/342fdf2f67aded64d138ff074745fb4a5d2bba5f/onnx/vision_model_quantized.onnx"
 SUMA = "44eece4fe5fe4e0359a88268a327adf758633a1aade3917690b952bef1501f96"
 RUTA = os.path.expanduser("~/modelo_fotos/v.onnx")
-MALAS = ("carta", "cartel", "logo", "icono", "captura", "mapa", "dibujo")   # no son fotos
+MALAS = ("carta", "cartel", "logo", "icono", "captura", "mapa", "dibujo", "ajena")   # no son fotos, o no tienen que ver con un local (oficinas, deporte, coches, ciudades)
 IGUALES = 0.97   # con 0,95 daba por repetidas dos vistas distintas del mismo comedor
 MEDIA = np.array([.48145466, .4578275, .40821073])
 DESV = np.array([.26862954, .26130258, .27577711])
@@ -81,7 +81,7 @@ def main():
     nombres = list(dict.fromkeys(clases))
     v, fin, total, vistas, fallos = modelo(), time.time() + MINUTOS * 60, collections.Counter(), collections.Counter(), 0
     while time.time() < fin - 60:
-        cod, r = api({"accion": "fotos_lote", "n": LOTE})
+        cod, r = api({"accion": "fotos_lote", "n": LOTE, "v": 2})
         fichas = r.get("fichas") or []
         if cod != 200:
             log("Sin lote:", cod, str(r.get("error", ""))[:80])
@@ -111,7 +111,7 @@ def main():
                 o[x["a"]] = [round(sum(q[k] for k in MALAS), 3), round(q["local"], 3), round(float(100 * e[i] @ bonita), 2), c]
             a = [x["a"] for x in f["fotos"]]
             g = e @ e.T
-            items.append({"id": f["id"], "firma": f["firma"], "fotos": o, "iguales": [[a[i], a[j], round(float(g[i][j]), 3)] for i in range(len(a)) for j in range(i + 1, len(a)) if g[i][j] >= IGUALES]})
+            items.append({"id": f["id"], "firma": f["firma"], "v": 2, "fotos": o, "iguales": [[a[i], a[j], round(float(g[i][j]), 3)] for i in range(len(a)) for j in range(i + 1, len(a)) if g[i][j] >= IGUALES]})
         cod, r = api({"accion": "fotos", "items": items})
         if cod != 200:
             log("No se ha podido entregar:", cod, str(r.get("error", ""))[:80])
