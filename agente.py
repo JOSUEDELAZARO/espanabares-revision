@@ -459,8 +459,20 @@ def es_de_este_local(f, texto):
         return False
     if f.get("codpos") and " " + f["codpos"] + " " in t:
         return True
-    calle = [x for x in _llano(f.get("direccion", "")).split() if len(x) > 3 and not x.isdigit() and x not in ("calle", "avenida", "avda", "plaza", "paseo", "carretera", "local", "bajo")]
-    return any(" " + x + " " in t for x in calle)
+    # 30/12/2026 · bastaba UNA palabra de la calle: «Manila» de la calle Pedro Villar (Madrid) se quedaba con la web de «Manila» de Leganés. Ahora, la calle
+    # entera y seguida; y si la página da códigos postales de la provincia y ninguno es el suyo, no es él.
+    cp = str(f.get("codpos") or "")
+    if len(cp) == 5 and re.search(r"(?<!\d)" + cp[:2] + r"\d{3}(?!\d)", texto or ""):
+        return False
+    calle = _sin_via(_llano(re.split(r"[,\d]", str(f.get("direccion") or ""), maxsplit=1)[0]))
+    return len(calle.replace(" ", "")) > 3 and " " + calle + " " in " " + _sin_via(t) + " "
+
+
+VIAS = set("calle carrer cl c kalea kale rua avenida avda avinguda av plaza placa praza plza pza pl paseo passeig pg carretera ctra camino cami local bajo de del d la las el los les l s n numero es sa ses i y e".split())
+
+
+def _sin_via(s):
+    return " ".join(x for x in s.split() if x not in VIAS)
 
 
 def clave_url(u):
