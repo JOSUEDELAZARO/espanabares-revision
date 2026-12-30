@@ -81,7 +81,7 @@ def main():
     nombres = list(dict.fromkeys(clases))
     v, fin, total, vistas, fallos = modelo(), time.time() + MINUTOS * 60, collections.Counter(), collections.Counter(), 0
     while time.time() < fin - 60:
-        cod, r = api({"accion": "fotos_lote", "n": LOTE, "v": 2})
+        cod, r = api({"accion": "fotos_lote", "n": LOTE, "v": 3})
         fichas = r.get("fichas") or []
         if cod != 200:
             log("Sin lote:", cod, str(r.get("error", ""))[:80])
@@ -111,7 +111,7 @@ def main():
                 o[x["a"]] = [round(sum(q[k] for k in MALAS), 3), round(q["local"], 3), round(float(100 * e[i] @ bonita), 2), c]
             a = [x["a"] for x in f["fotos"]]
             g = e @ e.T
-            items.append({"id": f["id"], "firma": f["firma"], "v": 2, "fotos": o, "iguales": [[a[i], a[j], round(float(g[i][j]), 3)] for i in range(len(a)) for j in range(i + 1, len(a)) if g[i][j] >= IGUALES]})
+            items.append({"id": f["id"], "firma": f["firma"], "v": 3, "fotos": o, "iguales": [[a[i], a[j], round(float(g[i][j]), 3)] for i in range(len(a)) for j in range(i + 1, len(a)) if g[i][j] >= IGUALES]})
         cod, r = api({"accion": "fotos", "items": items})
         if cod != 200:
             log("No se ha podido entregar:", cod, str(r.get("error", ""))[:80])
