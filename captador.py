@@ -6,6 +6,7 @@ Pide al servidor fichas a las que les faltan datos y los trae de la web del PROP
 
   modo web    fichas con web      -> precio (de su carta), redes, teléfono, punto del mapa y correo
   modo busca  fichas sin web      -> 1) prueba los dominios que podría tener  2) buscadores  3) búsqueda de Groq
+  modo dom2   fichas sin web      -> solo dominios: las formas del nombre que no se probaron la primera vez (30/12/2026)
               Una web solo se da por buena si en ella sale el teléfono del local, o su nombre con su calle o su código postal.
 
 Casi todo se hace sin IA. La IA (Gemini) solo lee cartas que son una foto o un PDF escaneado, y Groq solo busca.
@@ -50,7 +51,7 @@ GROQ = os.environ.get("CAPTA_GROQ_API_KEY", "").strip()
 MODO = os.environ.get("MODO", "web")
 MINUTOS = float(os.environ.get("MINUTOS", "25"))
 HILOS = int(os.environ.get("HILOS", "24"))
-LOTE = int(os.environ.get("LOTE", "150" if MODO == "web" else "60"))
+LOTE = int(os.environ.get("LOTE", {"web": "150", "dom2": "250"}.get(MODO, "60")))
 UA = "EspanaBares/1.0 (+https://www.xn--espaabares-w9a.es; info@xn--espaabares-w9a.es)"
 SIN_VERIFICAR = ssl.create_default_context()
 SIN_VERIFICAR.check_hostname = False
@@ -754,7 +755,7 @@ def main():
         for i in fut.values():
             if i not in hechas:
                 # En «busca» no dio tiempo a buscar (Groq es lento): se devuelve para otra pasada. En «web», la web no contesta.
-                items.append({"id": i, "estado": "dominio" if buscar else "libera" if MODO == "busca" else "caida"})
+                items.append({"id": i, "estado": "dominio" if buscar else "libera" if MODO != "web" else "caida"})
         ex.shutdown(wait=False, cancel_futures=True)
         cod, r = api({"accion": "resultados", "items": items})
         if cod != 200:
