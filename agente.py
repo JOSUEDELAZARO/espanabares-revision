@@ -105,7 +105,8 @@ def api(datos):
 
 FUERA = re.compile(
     r"(brave\.(com|app)|duckduckgo\.|bing\.(com|net)|mojeek\.|microsoft\.|msn\.com|google\.|gstatic|googleapis|"
-    r"youtube\.com|wikipedia\.org|wikimedia|hackerone|apple\.com|play\.google|w3\.org|schema\.org|"
+    r"youtube\.com|wikipedia\.org|wikimedia|hackerone|mastodon\.|buttondown\.|substack\.com|"
+    r"apple\.com|play\.google|w3\.org|schema\.org|"
     r"glovo|justeat|just-eat|ubereats|deliveroo|"
     r"\.(png|jpe?g|webp|gif|svg|css|js|ico|woff2?)(\?|$))", re.I)
 ADMIN = re.compile(
@@ -232,6 +233,11 @@ def buscar(q):
             CORTADOS[nombre] = time.time() + 300  # cinco minutos de descanso para ese buscador
             continue
         if cod != 200:
+            continue
+        # 31/12/2026 · La página de bloqueo de Mojeek trae sus propios enlaces (su blog, su boletín) y se tomaban por resultados: la búsqueda
+        # quedaba como «hecha, no hay nada» y la ficha se daba por perdida (Gato Bar, Kodiak y miles más). Un bloqueo no es una respuesta.
+        if nombre not in ("brave", "duckduckgo") and re.search(r"captcha|complete this challenge|unusual traffic", h, re.I):
+            CORTADOS[nombre] = time.time() + 300
             continue
         res = _filtrar(_enlaces(h))
         REDES.clear()
