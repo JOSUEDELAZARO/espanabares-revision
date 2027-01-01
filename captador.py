@@ -248,9 +248,13 @@ def punto_de(h, nodos):
                 return round(a, 6), round(o, 6)
         except Exception:
             pass
-    p = set(re.findall(r"google\.[a-z.]+/maps/embed\?pb=[^\"']*?!2d(-?\d+\.\d+)!3d(-?\d+\.\d+)", h))
+    # El mapa incrustado da el centro de la vista, 0,0022° al oeste del local con el zoom de serie; con otro zoom no se sabe y no vale
+    p = set(re.findall(r"google\.[a-z.]+/maps/embed\?pb=[^\"']*?!1d(\d+(?:\.\d+)?)!2d(-?\d+\.\d+)!3d(-?\d+\.\d+)", h))
     if len(p) == 1:
-        o, a = map(float, p.pop())
+        z, o, a = map(float, p.pop())
+        if not 2300 < z < 3600:
+            return None
+        o += 0.0021889
         if 27 < a < 44.5 and -18.5 < o < 4.6:
             return round(a, 6), round(o, 6)
     return None

@@ -53,7 +53,8 @@ REGLAS
 - No pongas teléfonos, correos, direcciones web, precios, horarios, cuántos días abre, ofertas, fechas, vacantes ni el nombre de artistas o actuaciones de la programación: ya salen en la ficha o caducan.
 - No cuentes lo que falta ni de dónde sale: prohibido «sin mencionar precios», «no se especifica» o «según su web». Lo que no se sabe, se calla.
 - Nada de muertes, herencias, traspasos, pleitos ni vida privada.
-- No llames «bar» a lo que no lo es: usa su tipo.
+- No llames «bar» a lo que no lo es: usa su tipo. Si la web deja claro que es otra cosa (en los datos pone «Cafetería» y es una hamburguesería), manda la web: dilo así en el texto y ponlo en «tipo».
+- «tipo»: qué es, según su web, con UNA de estas palabras: restaurante, cafetería, pizzería, hamburguesería, heladería, cervecería, taberna, mesón, asador, sidrería, chiringuito, gastrobar, vinoteca. Vacío si coincide con el de los datos o si hay la menor duda.
 
 CASTELLANO DE ESPAÑA, IMPECABLE (es clave)
 - Ortografía y gramática sin una sola falta: tildes, concordancias, régimen de los verbos, puntuación. Solo palabras que existen.
@@ -78,7 +79,7 @@ PARA QUE LO ENCUENTREN (Google y los buscadores con IA)
 LOCALES
 {locales}
 
-Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","es":"…","en":"…","de":"…","platos":[{{"es":"…","en":"…","de":"…"}}]}}]}}"""
+Responde SOLO este JSON: {{"fichas":[{{"id":123,"suya":"si","hay":"si","tipo":"","es":"…","en":"…","de":"…","platos":[{{"es":"…","en":"…","de":"…"}}]}}]}}"""
 
 CORRECTOR = lengua.CORRECTOR
 
@@ -105,6 +106,15 @@ def tres(texto, nombre):
     """Las tres primeras palabras, sin el nombre: lo mismo que mira el servidor (esTres)."""
     t = re.sub(re.escape(nombre), "#", texto.strip(), flags=re.I) if nombre else texto.strip()
     return " ".join(t.split()[:3]).lower()
+
+
+TIPOS = ("restaurante", "cafetería", "pizzería", "hamburguesería", "heladería", "cervecería", "taberna", "mesón", "asador", "sidrería", "chiringuito", "gastrobar", "vinoteca")
+
+
+def tipo_de(x, f):
+    """El tipo que dice su web, solo si es del catálogo, distinto del de la ficha y la web lo escribe (01/01/2027)."""
+    t = str(x.get("tipo") or "").strip().lower()
+    return t if t in TIPOS and llano(t) not in llano(f.get("tipo") or "") and llano(t) in llano(f["txt"]) else ""
 
 
 def adelanta(frase, nombre, ciudad):
@@ -443,7 +453,7 @@ def main():
                     if cp > 0.15 or aj:
                         items.append({"id": f["id"], "estado": "rechazado", "motivo": "copia de su web" if cp > 0.15 else "cifra que no está en la web", "ia": r[0]})
                     else:
-                        items.append({"id": f["id"], "estado": "hecho", "es": es, "en": str(x.get("en", "")), "de": str(x.get("de", "")), "platos": platos_de(x, f["txt"]), "ia": r[0]})
+                        items.append({"id": f["id"], "estado": "hecho", "es": es, "en": str(x.get("en", "")), "de": str(x.get("de", "")), "platos": platos_de(x, f["txt"]), "tipo": tipo_de(x, f), "ia": r[0]})
                         CUENTA["con especialidades"] += bool(items[-1]["platos"])
         cod, r = api({"accion": "textos", "items": items})
         e = collections.Counter((r.get("estados") or {}).values()) if cod == 200 else {"sin entregar": len(items)}
